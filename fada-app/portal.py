@@ -30,6 +30,7 @@ from company_inference import ModelUnavailable
 from company_workspace import configured_tenant_id,enroll
 from personal_tenants import TenantDirectory,TenantProvisionError
 import staff_board
+import work_database
 import access_policy as access
 import gateway_access
 from native_gateway import identity
@@ -61,12 +62,19 @@ STATUSES = ('Đã giao', 'Đang làm', 'Bị chặn', 'Chờ duyệt', 'Cần s�
 
 
 def db():
+    dsn_file = os.environ.get('FADA_WORK_DATABASE_FILE')
+    if dsn_file:
+        return work_database.connect(Path(dsn_file).read_text(encoding='utf8').strip())
     conn = sqlite3.connect(ROOT / 'portal.sqlite3', timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
 
 def initialize():
     with closing(db()) as c, c:
+        if isinstance(c, work_database.Database):
+            c.execute('BEGIN IMMEDIATE')
+            access.bootstrap(c,json.loads((ROOT / 'bootstrap-roles.json').read_text()))
+            return
         c.executescript("""
         CREATE TABLE IF NOT EXISTS people (email TEXT PRIMARY KEY, role TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS invites (digest TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -515,7 +523,7 @@ class Portal(BaseHTTPRequestHandler):
         if action == 'create' and 0 < len(field('name')) <= 100:
             if not access.is_owner(person):
                 return self.send(403)
-            if not c.execute('INSERT OR IGNORE INTO projects(name) VALUES (?)', (field('name'),)).rowcount:
+            if not c.execute('INSERT INTO projects(name) VALUES (?) ON CONFLICT(name) DO NOTHING', (field('name'),)).rowcount:
                 return self.send(409, page('Tên dự án đã tồn tại','<a href="/jobs/projects">Về dự án</a>'))
         else:
             project = field('project')
@@ -533,7 +541,7 @@ class Portal(BaseHTTPRequestHandler):
                 return self.send(403)
             if action == 'grant' and c.execute("""SELECT 1 FROM people WHERE email=? AND role IN ('member','lead')
                                                    AND email NOT IN (SELECT email FROM locked_people)""",(member,)).fetchone():
-                c.execute('INSERT OR IGNORE INTO project_managers VALUES (?,?)', (project, member))
+                c.execute('INSERT INTO project_managers VALUES (?,?) ON CONFLICT(project_id,email) DO NOTHING', (project, member))
                 audit_change=c.execute('SELECT changes()').fetchone()[0]
                 if audit_change:
                     access.audit(c,person['email'],member,'project_grant','',str(project))
@@ -889,7 +897,7 @@ class Portal(BaseHTTPRequestHandler):
                     return self.send(400, page('Thông tin lời mời không hợp lệ', '<a href="/team">Quay lại</a>'))
                 if c.execute('SELECT 1 FROM locked_people WHERE email=?',(email,)).fetchone():
                     return self.send(409, page('Tài khoản đang khóa','<a href="/team">Về thành viên</a>'))
-                if c.execute('INSERT OR IGNORE INTO people VALUES (?,?)', (email, role)).rowcount:
+                if c.execute('INSERT INTO people VALUES (?,?) ON CONFLICT(email) DO NOTHING', (email, role)).rowcount:
                     access.audit(c,person['email'],email,'invite_role','',role)
                 actual_role = c.execute('SELECT role FROM people WHERE email=?', (email,)).fetchone()['role']
                 if actual_role != role:
@@ -1270,7 +1278,8 @@ class Portal(BaseHTTPRequestHandler):
     def change_account(self,c,person,field,form):
         email,action=person['email'],field('action')
         if action=='profile' and 0<len(field('name'))<=100:
-            c.execute('INSERT OR REPLACE INTO account_profiles VALUES (?,?)',(email,field('name')))
+            c.execute('''INSERT INTO account_profiles VALUES (?,?)
+                         ON CONFLICT(email) DO UPDATE SET display_name=excluded.display_name''',(email,field('name')))
             c.commit()
             return self.account_page(c,person,'Đã lưu hồ sơ.')
         if action in ('logout','logout_all'):
@@ -1392,7 +1401,8 @@ class Portal(BaseHTTPRequestHandler):
                 _,allowed=eligible_channels(ROOT)
                 if not any(ch['name']==channel for ch in allowed):
                     raise ValueError('Telegram channel must belong to fada-manager')
-                c.execute('INSERT OR REPLACE INTO native_reminder_target VALUES (1,?,?)',(channel,chat))
+                c.execute('''INSERT INTO native_reminder_target VALUES (1,?,?)
+                             ON CONFLICT(id) DO UPDATE SET channel=excluded.channel,chat=excluded.chat''',(channel,chat))
                 c.commit()
                 return self.redirect('/integrations')
             elif service == 'native_reminders_off':
@@ -1525,7 +1535,9 @@ class Portal(BaseHTTPRequestHandler):
             if key or (previous and display_name!=previous['display_name']):
                 ai_lifecycle.rotate(c,email)
                 c.execute('DELETE FROM ai_login_states WHERE email=?',(email,))
-            c.execute('''INSERT OR REPLACE INTO ai_connections(email,credential,model,notes,display_name) VALUES (?,?,?,?,?)''',
+            c.execute('''INSERT INTO ai_connections(email,credential,model,notes,display_name) VALUES (?,?,?,?,?)
+                         ON CONFLICT(email) DO UPDATE SET credential=excluded.credential,model=excluded.model,
+                            notes=excluded.notes,display_name=excluded.display_name,provider=excluded.provider''',
                       (email,credential,model,notes,display_name))
             event='ai.replace' if key and previous else 'ai.connect' if key else 'ai.settings'
             ai_lifecycle.audit_connection(c,email,email,event,previous,ai_lifecycle.connection(c,email))

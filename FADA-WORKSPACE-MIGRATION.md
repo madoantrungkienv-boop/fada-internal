@@ -27,6 +27,24 @@ Portal SQLite đang ghi trạng thái nghiệp vụ. `native_tasks.py` tạo li�
 
 Chỉ chuyển nguồn ghi sau khi tác vụ import chạy lại an toàn, đối chiếu dữ liệu và quyền thành công, và mọi đường ghi từ Portal, UI Teams, agent tools và worker đều đi qua cùng một API nghiệp vụ. Trong giai đoạn chuyển tiếp, các trang task, Teams và link cũ vẫn mở dữ liệu Portal. Bản ghi liên kết phía GoClaw dùng để điều hướng.
 
+### Diễn tập nhập dữ liệu vào `team_tasks`
+
+`fada-app/tests/rehearse_team_tasks.sh` tạo hai database cô lập từ bản sao Gateway. Script chỉ đọc SQLite và PostgreSQL production để tạo bản sao. Database diễn tập phải có tên `fada_task_trial_*` và không được cấu hình cho Gateway đang phục vụ người dùng.
+
+- Tạo team theo dự án và task theo ID Portal trong tenant `fada`. UUID được sinh ổn định từ tenant và ID gốc. Trạng thái GoClaw phục vụ hiển thị cùng với trạng thái nghiệp vụ Fada, phiên bản bản nộp, phiên bản giao việc và hạn gốc. Giữ URL `/job/<id>` và lưu nguyên liên kết GoClaw cũ. Chưa gộp task thử với bản ghi GoClaw đã có liên kết.
+- Lưu từng hàng nguồn để đối chiếu và khôi phục, gồm nội dung bản nộp trong lịch sử, phản hồi và tác giả, nháp, phê duyệt, biên nhận, thứ tự tài liệu và toàn bộ byte của tệp. Đối chiếu sau khi đọc lại PostgreSQL. Bản ghi lịch sử cũ thiếu nội dung hoặc thiếu phiên bản được giữ theo đúng dữ liệu có sẵn. Credential và phiên người dùng nằm ngoài tập nhập task.
+- Nhập lại cùng snapshot phải cho kết quả giống nhau. Snapshot khác bị từ chối để tránh ghi đè. Bộ thử khôi phục dữ liệu công việc từ PostgreSQL về một bản SQLite riêng, giữ bảng tài khoản từ bộ dữ liệu mô phỏng, rồi kiểm tra các URL cũ và luồng Lead/Member trên bản khôi phục. Không gửi Telegram, đăng Facebook hoặc gọi model trong diễn tập.
+
+### Nguồn ghi PostgreSQL
+
+Khi cài `FADA_WORK_DATABASE_FILE`, Portal dùng PostgreSQL cho toàn bộ giao dịch nghiệp vụ, gồm cả kiểm tra phiên, quyền dự án và quyền người phụ trách. Các đường ghi từ bảng Công việc và chi tiết Teams dùng cùng API của Portal. Công cụ `read_current_task` đọc theo quyền hiện tại. Kết quả AI được lưu sau khi kiểm tra lại phiên, phiên bản và người phụ trách. Worker dùng cùng kết nối để đọc task và ghi biên nhận. Cấu hình DSN lỗi phải được sửa trước khi mở dịch vụ. Portal chỉ dùng SQLite khi bỏ cấu hình PostgreSQL trong quy trình rollback.
+
+`fada_work.jobs` là view tương thích với ID và đường dẫn cũ. Một trigger của view ghi trạng thái, người phụ trách đã ánh xạ và thông tin task vào `team_tasks`, trong cùng giao dịch với bản nộp và lịch sử. Brief, bản nộp hiện tại, địa chỉ người phụ trách, tệp và lịch sử đầy đủ nằm ở schema riêng. Trigger bảo vệ task khỏi đường ghi native của GoClaw. Bản Gateway của Fada loại task do Portal quản lý khỏi đọc task native, tự khôi phục trạng thái và hàng đợi embedding. Quyền Portal được giữ trong mỗi thao tác.
+
+Trên staging, script `fada-app/tests/rehearse_work_writer.sh` nhập bản sao production và dữ liệu mẫu, chạy giao → nhận → nộp → yêu cầu sửa → nộp lại → duyệt → hoàn thành, đổi hạn và giao lại. Luồng chạy trên PostgreSQL trước khi xuất ngược về SQLite. Bài thử dùng mock cho model và Telegram. `fada-app/tests/check_work_gateway.sh` xác nhận Gateway độc lập khởi động mà không sửa task do Portal quản lý.
+
+`deploy_work_database.sh` mở maintenance riêng cho Fada, sao lưu SQLite và database Gateway, tạo DB mới rồi đối chiếu từng bảng khi nhập và khi diễn tập xuất ngược. Sau kiểm tra, chỉ Portal và worker Fada được bật DSN nghiệp vụ. `rollback_work_database.sh <đường dẫn rollback-work>` dừng ghi, xuất dữ liệu PostgreSQL hiện tại và xác minh trước khi đưa SQLite trở lại. Giữ DB PostgreSQL và Gateway hiện tại để bảo toàn cấu hình phát sinh. Giao diện đã phát hành và các stack khác không cần cập nhật cho lần chuyển dữ liệu này.
+
 Workspace dùng chung phiên Portal cho Công việc, Chat, Agent, Skill, Memory, Vault và Teams. Chat và Memory thuộc riêng tài khoản. Vault hỗ trợ tài liệu văn bản cá nhân, công ty hoặc dự án. Quyền xem dự án được suy ra từ quyền quản lý hoặc task được giao. Memory cá nhân chỉ được đính vào lượt chạy của chủ tài khoản. Công cụ đọc task kiểm tra lại quyền và phiên bản tại Portal. Các phép tìm kiếm Vault/Memory bản này dùng nội dung văn bản, lập chỉ mục embedding của GoClaw nằm ngoài luồng Fada hiện tại.
 
 ## Phát hành

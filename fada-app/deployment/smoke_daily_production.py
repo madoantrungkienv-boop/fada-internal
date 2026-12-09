@@ -2,6 +2,7 @@
 from contextlib import closing
 from http.client import HTTPSConnection
 import json
+import os
 import re
 import secrets
 from urllib.parse import urlencode, urlsplit
@@ -34,8 +35,10 @@ request('/work',status=302)
 request('/v1/fada/board',status=401)
 
 address = f'fada-release-{secrets.token_hex(8)}@example.invalid'
+role = os.environ.get('FADA_SMOKE_ROLE', 'member')
+assert role in ('lead', 'member')
 with closing(portal.db()) as conn, conn:
-    conn.execute("INSERT INTO people (email,role) VALUES (?,'member')",(address,))
+    conn.execute('INSERT INTO people (email,role) VALUES (?,?)',(address,role))
 try:
     code = urlsplit(portal.invite(address)).fragment
     _, headers = request('/join',fields={'key':code},status=303)
@@ -50,7 +53,7 @@ try:
     request(asset.group().decode())
     session = json.loads(request('/v1/fada/session',cookie=cookie)[0])
     board = json.loads(request('/v1/fada/board',cookie=cookie)[0])
-    assert session['email']==address and session['role']=='member'
+    assert session['email']==address and session['role']==role
     assert not board['tasks'] and not board['projects']
     tenant=configured_tenant_id()
     if tenant:
@@ -62,8 +65,10 @@ try:
         request('/v1/fada/vault',cookie=cookie)
     request('/goclaw/access',cookie=cookie,status=410)
     request('/v1/fada/team',cookie=cookie,status=403)
+    if role == 'lead':
+        request('/v1/fada/report',cookie=cookie)
 finally:
     with closing(portal.db()) as conn, conn:
         for table in ('sessions','invites','people'):
             conn.execute(f'DELETE FROM {table} WHERE email=?',(address,))
-print('PASS production Fada health, one-time login, protected task board and server-only gateway access')
+print(f'PASS production Fada health, {role} one-time login, protected task board and server-only gateway access')

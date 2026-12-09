@@ -20,6 +20,28 @@ FILES = (
 )
 
 
+def isolate_work_tasks(gateway):
+    pg = gateway/'internal/store/pg'
+    changes = {
+        'teams_tasks.go': [('FROM team_tasks t\n',
+                            "FROM (SELECT * FROM team_tasks WHERE NOT (metadata ? 'fada_work')) t\n", 1)],
+        'teams_tasks_progress.go': [("WHERE t.team_id = tm.id AND tm.status = 'active'\n",
+                                     "WHERE t.team_id = tm.id AND tm.status = 'active'\n"
+                                     "\t\t   AND NOT (t.metadata ? 'fada_work')\n", 5)],
+        'teams_tasks_embedding.go': [("WHERE embedding IS NULL AND status NOT IN ('cancelled')",
+                                      "WHERE embedding IS NULL AND status NOT IN ('cancelled')\n"
+                                      "\t\t\t   AND NOT (metadata ? 'fada_work')", 1)],
+    }
+    for filename, replacements in changes.items():
+        path = pg/filename
+        code = path.read_text(encoding='utf8')
+        for original, replacement, count in replacements:
+            if code.count(original) != count:
+                raise SystemExit(f'Unexpected GoClaw team task query in {filename}')
+            code = code.replace(original, replacement)
+        path.write_text(code,encoding='utf8')
+
+
 def prepare(archive, destination):
     with archive.open('rb') as source:
         if file_digest(source,'sha256').hexdigest() != SOURCE_DIGEST:
@@ -31,6 +53,7 @@ def prepare(archive, destination):
     patch=ROOT/'company-registry.patch'
     subprocess.run(['git','apply','--check',str(patch)],cwd=gateway,check=True)
     subprocess.run(['git','apply',str(patch)],cwd=gateway,check=True)
+    isolate_work_tasks(gateway)
     for path in FILES:
         target=gateway/path
         with target.open('xb') as out:

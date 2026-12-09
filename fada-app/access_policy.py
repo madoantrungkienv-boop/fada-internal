@@ -30,7 +30,7 @@ def audit(c, actor, subject, action, before, after):
 
 def bootstrap(c, config):
     for email,role in [(config['lead'], LEAD), *((email,MEMBER) for email in config.get('admins',[]))]:
-        c.execute('INSERT OR IGNORE INTO people VALUES (?,?)',(email.strip().lower(),role))
+        c.execute('INSERT INTO people VALUES (?,?) ON CONFLICT(email) DO NOTHING',(email.strip().lower(),role))
     c.execute("UPDATE people SET role='member' WHERE role='admin'")
     if not c.execute("SELECT 1 FROM people WHERE role='owner'").fetchone():
         owners=config.get('owners',[config['lead']])
