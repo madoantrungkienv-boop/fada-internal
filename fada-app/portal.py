@@ -23,6 +23,8 @@ from urllib.request import urlopen
 import ai_login
 import account_password
 import staff_board
+import access_policy as access
+import gateway_access
 from native_gateway import identity
 from native_gateway import master, GatewayError
 from login_mail import send_login
@@ -32,7 +34,7 @@ from cryptography.fernet import InvalidToken
 from personal_ai import PROFILES, cipher, complete
 from facebook_publish import media_kind, publish
 from goclaw_bridge import run as run_goclaw
-from goclaw_bridge import gateway_token, inventory
+from goclaw_bridge import inventory
 from integrations import connect_facebook, connect_telegram, load_settings, save_settings, settings_path
 
 ROOT = Path(os.environ.get('FADA_ROOT', '/opt/fada'))
@@ -98,8 +100,7 @@ def initialize():
             if column not in columns:
                 c.execute(f"ALTER TABLE facebook_receipts ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
         roles = json.loads((ROOT / 'bootstrap-roles.json').read_text())
-        for email, role in [(roles['lead'], 'lead'), *((a, 'admin') for a in roles['admins'])]:
-            c.execute('INSERT OR IGNORE INTO people VALUES (?,?)', (email.lower(), role))
+        access.bootstrap(c,roles)
 
 def digest(key):
     return hashlib.sha256(key.encode()).hexdigest()
@@ -135,7 +136,7 @@ def page(title, body, role=None, current='/jobs/board', *, include_heading=True)
     brand = f'<a class="brand" href="/">{logo}<span>Hệ thống nội bộ Fada</span></a>'
     if role:
         destinations = [('/jobs/board','Công việc'), ('/ai/agents','Agent cá nhân'), ('/ai/skills','Skill cá nhân'), ('/account','Tài khoản')]
-        if role=='lead':
+        if role in (access.OWNER,access.LEAD):
             destinations[1:1] = [('/jobs/projects','Dự án'),('/team','Thành viên'),('/report','Báo cáo')]
             destinations.extend([('/integrations','Tích hợp'),('/overview','GoClaw')])
         links = ''.join(f'<a href="{url}"'+(' aria-current="page"' if current==url else '')+f'>{label}</a>'
@@ -178,8 +179,7 @@ class Portal(BaseHTTPRequestHandler):
         key = cookie.get(COOKIE)
         if not key:
             return None
-        return c.execute('SELECT p.* FROM sessions s JOIN people p USING(email) WHERE s.digest=? AND s.expires>? AND p.email NOT IN (SELECT email FROM locked_people)',
-                         (digest(key.value), int(time.time()))).fetchone()
+        return access.session_person(c,digest(key.value))
 
     def do_GET(self):
         path = urlsplit(self.path).path
@@ -190,13 +190,9 @@ class Portal(BaseHTTPRequestHandler):
             content_type = 'application/javascript; charset=utf-8' if asset.endswith('.js') else 'text/css; charset=utf-8'
             return self.send(200, Path(__file__).with_name(asset).read_bytes(), content_type=content_type)
         if path == '/staff-ws' and self.headers.get('Origin')==ORIGIN:
-            return staff_board.serve(self,db)
-        if path == '/brand/session.js':
-            with closing(db()) as c:
-                person=self.person(c)
-            data={'staff':bool(person and person['role']!='lead'),'userId':identity(person['email']) if person else '',
-                  'tenantId':staff_board.TENANT}
-            return self.send(200,'window.FADA_SESSION='+json.dumps(data)+';',content_type='application/javascript; charset=utf-8')
+            return staff_board.serve(self,db,ROOT)
+        if path in ('/goclaw/access','/brand/session.js'):
+            return self.send(410)
         if path == '/health':
             return self.send(200, 'ok')
         if path == '/join':
@@ -245,18 +241,14 @@ class Portal(BaseHTTPRequestHandler):
                 except LookupError:
                     return self.send(404,'{}',content_type='application/json')
                 return self.send(200,json.dumps(data,ensure_ascii=False),content_type='application/json')
-            if path == '/_lead-auth':
-                return self.send(204 if person and person['role'] == 'lead' else 403)
+            if path == '/_owner-auth':
+                return self.send(204 if access.is_owner(person) else 403)
             if path == '/_fada-auth':
                 if not person:
                     return self.send(403)
-                lead=person['role']=='lead'
-                return self.send(204,headers=[('X-Fada-Role','lead' if lead else 'staff'),
-                    ('X-Fada-Port',os.environ.get('FADA_GOCLAW_PORT','14621') if lead else os.environ.get('FADA_PORT','14620')),
-                    ('X-Fada-Socket','/ws' if lead else '/staff-ws')])
-            if person and path in ('/v1/providers','/v1/agents'):
-                label=path.rsplit('/',1)[1]
-                return self.send(200,json.dumps({label:[]}),content_type='application/json; charset=utf-8')
+                return self.send(204)
+            if path.startswith('/v1/'):
+                return gateway_access.http(self,person,ROOT,ORIGIN,db)
             if path == '/jobs/board-task' and person:
                 taskid=parse_qs(urlsplit(self.path).query).get('task',[''])[0]
                 task=staff_board.visible_task(c,person,taskid)
@@ -306,29 +298,27 @@ class Portal(BaseHTTPRequestHandler):
             if path == '/ai':
                 row = c.execute('SELECT model,notes,provider FROM ai_connections WHERE email=?', (person['email'],)).fetchone()
                 return self.ai_page(row, person, parse_qs(urlsplit(self.path).query).get('connection',[''])[0])
-            if path == '/jobs/projects' and person['role'] == 'lead':
-                return self.projects_page(c, person)
-            if path == '/team' and person['role'] == 'lead':
+            if path == '/jobs/projects' and access.is_manager(person):
+                return self.redirect('/work/projects')
+            if path == '/team' and access.is_owner(person):
                 return self.team_page(c, person)
-            if path == '/report' and person['role'] == 'lead':
-                return self.report_page(c, person)
-            if path == '/goclaw' and person['role'] == 'lead':
+            if path == '/report' and access.is_manager(person):
+                return self.redirect('/work/report')
+            if path == '/goclaw' and access.is_owner(person):
                 try:
                     sections = inventory(ROOT)
                 except (OSError, ValueError):
                     return self.send(503, page('Chưa đọc được GoClaw', '', person['role'], '/goclaw'))
-                body = '<section><h2>Dashboard quản trị</h2><p><a href="/overview">Mở Dashboard GoClaw đầy đủ</a></p><p><a href="/goclaw/access">Thông tin đăng nhập Dashboard</a></p></section>'
+                body = '<section><h2>Dashboard quản trị</h2><p><a href="/overview">Mở Dashboard GoClaw</a></p></section>'
                 for title, items in sections.items():
                     content = '<p>Chưa đọc được dữ liệu.</p>' if items is None else '<p>Chưa có mục nào.</p>'
                     if items:
                         content = '<ul>' + ''.join('<li>'+esc(name)+'</li>' for name in items if name) + '</ul>'
                     body += '<section><h2>'+esc(title)+'</h2>'+content+'</section>'
                 return self.send(200, page('GoClaw của Fada', body, person['role'], '/goclaw'))
-            if path == '/goclaw/access' and person['role'] == 'lead':
-                return self.send(200, page('Thông tin truy cập GoClaw', '<p>Dùng Gateway Token này trên trang đăng nhập GoClaw của Fada.</p><input id="gateway-token" aria-label="Gateway Token" type="password" readonly value="'+esc(gateway_token(ROOT))+'"><p><button type="button" onclick="document.getElementById(\'gateway-token\').type=\'text\'">Hiện token</button></p><p><a href="/login">Mở đăng nhập GoClaw</a></p>', person['role'], '/goclaw'))
-            if path in ('/team','/report','/goclaw','/integrations') and person['role'] != 'lead':
-                return self.send(403, page('Chỉ Lead có quyền truy cập', '', person['role']))
-            if path == '/integrations' and person['role'] == 'lead':
+            if path in ('/team','/goclaw','/integrations') and not access.is_owner(person):
+                return self.send(403, page('Chỉ Owner có quyền truy cập', '', person['role']))
+            if path == '/integrations' and access.is_owner(person):
                 try:
                     with urlopen('http://127.0.0.1:14621/health', timeout=2) as response:
                         ready = response.status == 200
@@ -357,7 +347,7 @@ class Portal(BaseHTTPRequestHandler):
     def dashboard(self, c, person):
         projects = c.execute('SELECT * FROM projects ORDER BY name').fetchall()
         managed = [p for p in projects if manages(c,person,p['id'])]
-        managing = person['role']=='lead' or bool(managed)
+        managing = access.is_owner(person) or bool(managed)
         names = display_names(c)
         project_names = {p['id']:p['name'] for p in projects}
         params = parse_qs(urlsplit(self.path).query)
@@ -451,7 +441,7 @@ class Portal(BaseHTTPRequestHandler):
         jobs=c.execute('SELECT * FROM jobs ORDER BY due,id').fetchall()
         posts={r['job_id']:r for r in c.execute("""SELECT f.* FROM facebook_receipts f JOIN jobs j
             ON j.id=f.job_id AND j.revision=f.revision WHERE f.status='published' AND f.permalink IS NOT NULL""")}
-        users=c.execute("SELECT email FROM people WHERE role='admin' ORDER BY email").fetchall()
+        users=c.execute("SELECT email FROM people WHERE role='member' ORDER BY email").fetchall()
         rows=[]
         for member in users:
             email=member['email']
@@ -489,7 +479,7 @@ class Portal(BaseHTTPRequestHandler):
 
     def assignee_options(self, c, selected=''):
         return ''.join(f'<option{" selected" if r["email"] == selected else ""}>{esc(r["email"])}</option>'
-                       for r in c.execute("SELECT email FROM people WHERE role='admin' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email"))
+                       for r in c.execute("SELECT email FROM people WHERE role='member' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email"))
 
     def projects_page(self, c, person):
         body = '<section><h2>Tạo dự án</h2><form method="post" action="/jobs/projects"><label>Tên dự án<input name="name" maxlength="100" required></label><button name="action" value="create">Tạo dự án</button></form></section>'
@@ -508,25 +498,39 @@ class Portal(BaseHTTPRequestHandler):
         self.send(200, page('Dự án', body, person['role']))
 
     def save_project(self, c, field):
+        c.execute('BEGIN IMMEDIATE')
+        person=self.person(c)
+        if not access.is_manager(person):
+            return self.send(403)
         action = field('action')
         if action == 'create' and 0 < len(field('name')) <= 100:
+            if not access.is_owner(person):
+                return self.send(403)
             if not c.execute('INSERT OR IGNORE INTO projects(name) VALUES (?)', (field('name'),)).rowcount:
                 return self.send(409, page('Tên dự án đã tồn tại','<a href="/jobs/projects">Về dự án</a>'))
         else:
             project = field('project')
             if not c.execute('SELECT 1 FROM projects WHERE id=?', (project,)).fetchone():
                 return self.send(404)
+            if not manages(c,person,project):
+                return self.send(403)
             member = field('member')
             if action in ('share_agent','share_skill','revoke_agent','revoke_skill'):
-                owner=self.person(c)
                 verb,kind=action.split('_',1)
-                if not owner or not pipeline.project_grant(c,owner,project,kind,field('resource'),revoke=verb=='revoke'):
+                if not pipeline.project_grant(c,person,project,kind,field('resource'),revoke=verb=='revoke'):
                     return self.send(403,page('Không thể thay đổi tài nguyên chia sẻ',''))
                 return self.redirect('/jobs/projects')
-            if action == 'grant' and self.active_member(c, member):
+            if not access.is_owner(person):
+                return self.send(403)
+            if action == 'grant' and c.execute("""SELECT 1 FROM people WHERE email=? AND role IN ('member','lead')
+                                                   AND email NOT IN (SELECT email FROM locked_people)""",(member,)).fetchone():
                 c.execute('INSERT OR IGNORE INTO project_managers VALUES (?,?)', (project, member))
+                audit_change=c.execute('SELECT changes()').fetchone()[0]
+                if audit_change:
+                    access.audit(c,person['email'],member,'project_grant','',str(project))
             elif action == 'revoke':
-                c.execute('DELETE FROM project_managers WHERE project_id=? AND email=?', (project, member))
+                if c.execute('DELETE FROM project_managers WHERE project_id=? AND email=?', (project, member)).rowcount:
+                    access.audit(c,person['email'],member,'project_revoke',str(project),'')
             elif action == 'native_team':
                 chosen = field('team')
                 if chosen:
@@ -548,15 +552,15 @@ class Portal(BaseHTTPRequestHandler):
         self.redirect('/jobs/projects')
 
     def active_member(self, c, email):
-        return c.execute("SELECT 1 FROM people WHERE role='admin' AND email=? AND email NOT IN (SELECT email FROM locked_people)", (email,)).fetchone()
+        return c.execute("SELECT 1 FROM people WHERE role='member' AND email=? AND email NOT IN (SELECT email FROM locked_people)", (email,)).fetchone()
 
     def team_page(self, c, person):
         members = c.execute('SELECT email,role,email IN (SELECT email FROM locked_people) AS locked FROM people ORDER BY role,email').fetchall()
         entries = ''
         for m in members:
-            label = 'Lead' if m['role'] == 'lead' else 'Thành viên'
+            label = {'owner':'Owner','lead':'Lead','member':'Thành viên'}[m['role']]
             entries += f'<li>{esc(m["email"])} · {label}' + (' · Đã khóa' if m['locked'] else '')
-            if m['email'] != person['email']:
+            if m['email'] != person['email'] and m['role'] != 'owner':
                 action, button = ('unlock','Mở khóa') if m['locked'] else ('lock','Khóa tài khoản')
                 role_action, role_button = ('demote','Chuyển thành thành viên') if m['role']=='lead' else ('promote','Cấp quyền Lead')
                 entries += f'''<form method="post" action="/team"><input type="hidden" name="email" value="{esc(m["email"])}">
@@ -565,7 +569,7 @@ class Portal(BaseHTTPRequestHandler):
         body = f'<a href="/">Về công việc</a><section><h2>Thành viên</h2><ul>{entries}</ul></section>'
         body += '''<section><h2>Cấp lời mời</h2><form method="post" action="/team">
 <label>Email<input name="email" type="email" maxlength="254" required></label>
-<label>Vai trò<select name="role"><option value="admin">Thành viên</option><option value="lead">Lead</option></select></label>
+<label>Vai trò<select name="role"><option value="member">Thành viên</option><option value="lead">Lead</option></select></label>
 <button>Tạo link dùng một lần</button></form></section>'''
         self.send(200, page('Thành viên Fada', body, person['role'], '/team'))
 
@@ -667,7 +671,7 @@ class Portal(BaseHTTPRequestHandler):
 <button>Xác nhận đăng lên {esc(channel["label"])}</button></form>'''
             else:
                 result+='<p class="muted">Kết nối đúng Page đã duyệt và chạy bước chuẩn bị để mở nút đăng.</p>'
-        if managed and job['status']=='Đã duyệt' and not job['requires_publish'] and person['role']=='lead' and settings_path(ROOT,'facebook').is_file():
+        if managed and job['status']=='Đã duyệt' and not job['requires_publish'] and access.is_manager(person) and settings_path(ROOT,'facebook').is_file():
             config=load_settings(ROOT,'facebook')
             assets=['<option value="">Chỉ văn bản</option>']
             for item in files:
@@ -704,7 +708,7 @@ class Portal(BaseHTTPRequestHandler):
                               for i,step in enumerate(steps))
             side+=f'<details class="panel"><summary>Checklist · {len(done)}/{len(steps)}</summary><form method="post" action="{url}/checklist">{checklist}'
             side+=('<button class="secondary">Lưu checklist</button>' if editable else '')+'</form></details>'
-        if managed and person['role']=='lead' and job['native_task_code'] and project and project['native_team_id']:
+        if managed and access.is_owner(person) and job['native_task_code'] and project and project['native_team_id']:
             side+=f'<section class="panel"><h2>Liên kết GoClaw</h2><a href="/teams/{esc(project["native_team_id"])}">{esc(job["native_task_code"])}</a></section>'
         if history:
             side+='<details class="panel"><summary>Lịch sử công việc</summary><ul class="activity">'+''.join(
@@ -714,7 +718,24 @@ class Portal(BaseHTTPRequestHandler):
         body=title+f'<div class="details-layout"><div>{content}</div><div>{side}</div></div><script src="/brand/workspace.js" defer></script>'
         self.send(200,page(job['title'],body,person['role'],'/jobs/board',include_heading=False))
 
+    def gateway_http(self):
+        with closing(db()) as c:
+            person=self.person(c)
+        return gateway_access.http(self,person,ROOT,ORIGIN,db)
+
+    def do_PUT(self):
+        return self.gateway_http()
+
+    def do_PATCH(self):
+        return self.gateway_http()
+
+    def do_DELETE(self):
+        return self.gateway_http()
+
     def do_POST(self):
+        path = urlsplit(self.path).path
+        if path.startswith('/v1/'):
+            return self.gateway_http()
         if not hmac.compare_digest(self.headers.get('Origin', ''), ORIGIN):
             return self.send(403, page('Không thể gửi biểu mẫu', '<p>Hãy mở lại trang Fada từ email rồi thử lại.</p>'))
         path = urlsplit(self.path).path
@@ -792,7 +813,7 @@ class Portal(BaseHTTPRequestHandler):
                         if not config or config['page_id']!=approved['page_id']:
                             return self.send(409,page('Kênh chưa khớp bản duyệt','<a href="/ai/channel">Kiểm tra Facebook Page</a>',person['role']))
                     else:
-                        if person['role']!='lead':
+                        if not access.is_manager(person) or not manages(c,person,job['project_id']):
                             return self.send(403)
                         config=load_settings(ROOT,'facebook')
                         asset=field('asset')
@@ -805,33 +826,30 @@ class Portal(BaseHTTPRequestHandler):
                 except (OSError,ValueError,KeyError,InvalidToken):
                     return self.send(502,page('Chưa xác nhận xuất bản','<p>Fada giữ biên nhận để tránh đăng trùng.</p><a href="/job/'+job['id']+'">Về công việc</a>',person['role']))
                 return self.redirect('/job/'+job['id'])
-            if path == '/jobs/projects' and person['role'] == 'lead':
+            if path == '/jobs/projects' and access.is_manager(person):
                 return self.save_project(c, field)
-            if path == '/team' and person['role'] == 'lead':
+            if path == '/team':
+                c.execute('BEGIN IMMEDIATE')
+                person=self.person(c)
+                if not access.is_owner(person):
+                    return self.send(403)
                 email, role = field('email').lower(), field('role')
                 action = field('action')
                 if action in ('lock','unlock','promote','demote'):
-                    if email == person['email'] or not c.execute('SELECT 1 FROM people WHERE email=?',(email,)).fetchone():
-                        return self.send(400)
-                    if action == 'lock':
-                        c.execute('INSERT OR IGNORE INTO locked_people VALUES (?)',(email,))
-                        for table in ('sessions','invites','project_managers','ai_login_states','ai_connections'):
-                            c.execute(f'DELETE FROM {table} WHERE email=?',(email,))
-                    elif action == 'unlock':
-                        c.execute('DELETE FROM locked_people WHERE email=?',(email,))
-                    else:
-                        c.execute('UPDATE people SET role=? WHERE email=?',('lead' if action=='promote' else 'admin',email))
-                        c.execute('DELETE FROM sessions WHERE email=?',(email,))
+                    status=access.change_account_access(c,person,email,action)
+                    if status!=204:
+                        return self.send(status)
                     c.commit()
                     return self.redirect('/team')
-                if role not in ('admin', 'lead') or not 3 <= len(email) <= 254 or email.count('@') != 1 or any(ch.isspace() for ch in email):
+                if role not in (access.MEMBER,access.LEAD) or not 3 <= len(email) <= 254 or email.count('@') != 1 or any(ch.isspace() for ch in email):
                     return self.send(400, page('Thông tin lời mời không hợp lệ', '<a href="/team">Quay lại</a>'))
                 local, domain = email.split('@')
                 if not local or '.' not in domain or email == person['email']:
                     return self.send(400, page('Thông tin lời mời không hợp lệ', '<a href="/team">Quay lại</a>'))
                 if c.execute('SELECT 1 FROM locked_people WHERE email=?',(email,)).fetchone():
                     return self.send(409, page('Tài khoản đang khóa','<a href="/team">Về thành viên</a>'))
-                c.execute('INSERT OR IGNORE INTO people VALUES (?,?)', (email, role))
+                if c.execute('INSERT OR IGNORE INTO people VALUES (?,?)', (email, role)).rowcount:
+                    access.audit(c,person['email'],email,'invite_role','',role)
                 actual_role = c.execute('SELECT role FROM people WHERE email=?', (email,)).fetchone()['role']
                 if actual_role != role:
                     return self.send(409, page('Email đã có vai trò khác', '<a href="/team">Quay lại</a>'))
@@ -842,6 +860,9 @@ class Portal(BaseHTTPRequestHandler):
                 return self.send(201, page('Link mời đã tạo', f'<p>Gửi riêng link này cho {esc(email)}. Link dùng một lần trong 24 giờ.</p><pre>{esc(link)}</pre><a href="/team">Về thành viên</a>'))
             if path == '/jobs':
                 c.execute('BEGIN IMMEDIATE')
+                person=self.person(c)
+                if not person:
+                    return self.send(403)
                 title, brief, assignee, due = [field(k) for k in ('title', 'brief', 'assignee', 'due')]
                 project = field('project') or '1'
                 priority = field('priority') or 'Bình thường'
@@ -866,6 +887,9 @@ class Portal(BaseHTTPRequestHandler):
             board_action=path=='/jobs/board-action'
             if board_action or re.fullmatch(r'/job/[a-f0-9]{32}',path):
                 c.execute('BEGIN IMMEDIATE')
+                person=self.person(c)
+                if not person:
+                    return self.send(403)
                 job = staff_board.visible_task(c,person,field('task')) if board_action else c.execute(
                       'SELECT * FROM jobs WHERE id=?', (path[5:],)).fetchone()
                 if not can_read(c, person, job):
@@ -1169,7 +1193,7 @@ class Portal(BaseHTTPRequestHandler):
         profile=c.execute('SELECT display_name FROM account_profiles WHERE email=?',(email,)).fetchone()
         has_password=c.execute('SELECT 1 FROM account_passwords WHERE email=?',(email,)).fetchone()
         current='<label>Mật khẩu hiện tại<input type="password" name="current" autocomplete="current-password" required></label>' if has_password else ''
-        role='Lead' if person['role']=='lead' else 'Thành viên'
+        role={'owner':'Owner','lead':'Lead','member':'Thành viên'}[person['role']]
         body=f'''<p role="status">{esc(message)}</p><p><a href="/ai/channel">Kênh đăng bài của tôi</a></p><section><h2>Hồ sơ</h2><p>{esc(email)} · {role}</p>
 <form method="post" action="/account"><label>Tên hiển thị<input name="name" value="{esc(profile["display_name"] if profile else "")}" maxlength="100" required></label>
 <button name="action" value="profile">Lưu hồ sơ</button></form></section>
@@ -1293,7 +1317,7 @@ class Portal(BaseHTTPRequestHandler):
         return self.send(200,response)
 
     def save_integration(self, c, person, field):
-        if person['role'] != 'lead':
+        if not access.is_owner(person):
             return self.send(403)
         service = field('service')
         try:

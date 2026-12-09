@@ -12,6 +12,7 @@ interface AuthState {
   userId: string;
   senderID: string; // browser pairing: persistent device identity
   connected: boolean;
+  fadaAuthenticated: boolean;
   role: UserRole; // server-assigned role from connect response
   serverInfo: { name?: string; version?: string } | null;
   tenantId: string;
@@ -24,6 +25,7 @@ interface AuthState {
   tenantSelected: boolean; // true after user picks a tenant (or auto-selected)
 
   setCredentials: (token: string, userId: string) => void;
+  setFadaSession: (userId: string) => void;
   setPairing: (senderID: string, userId: string) => void;
   setConnected: (connected: boolean, serverInfo?: { name?: string; version?: string }) => void;
   setRole: (role: UserRole) => void;
@@ -41,6 +43,7 @@ export const useAuthStore = create<AuthState>()(
       userId: "",
       senderID: "",
       connected: false,
+      fadaAuthenticated: false,
       role: "" as UserRole,
       serverInfo: null,
       tenantId: "",
@@ -54,6 +57,9 @@ export const useAuthStore = create<AuthState>()(
 
       setCredentials: (token, userId) => {
         set({ token, userId });
+      },
+      setFadaSession: (userId) => {
+        set({token:"",senderID:"",userId,fadaAuthenticated:true});
       },
 
       setPairing: (senderID, userId) => {
@@ -90,7 +96,7 @@ export const useAuthStore = create<AuthState>()(
         localStorage.removeItem("goclaw:tenant_hint");
         clearSetupSkippedState();
         set({
-          token: "", userId: "", senderID: "", connected: false, role: "", serverInfo: null,
+          token: "", userId: "", senderID: "", connected: false, fadaAuthenticated:false, role: "", serverInfo: null,
           tenantId: "", tenantName: "", tenantSlug: "", isOwner: false,
           isMasterScope: false, edition: "standard",
           availableTenants: [], tenantSelected: false,
@@ -99,12 +105,8 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: "goclaw:auth", // localStorage key
-      partialize: (state) => ({
-        // Only persist credentials — not transient runtime state
-        token: state.token,
-        userId: state.userId,
-        senderID: state.senderID,
-      }),
+      skipHydration: true,
+      partialize: () => ({}),
     }
   )
 );

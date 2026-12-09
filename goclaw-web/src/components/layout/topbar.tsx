@@ -251,7 +251,15 @@ function UserMenu() {
       description={t("logoutConfirm")}
       confirmLabel={t("logout")}
       variant="destructive"
-      onConfirm={() => { setShowLogoutConfirm(false); logout(); }}
+      onConfirm={async () => {
+        const response=await fetch("/account",{method:"POST",headers:{"X-Fada-Client":"native"},
+          body:new URLSearchParams({action:"logout"})});
+        if(response.ok) {
+          setShowLogoutConfirm(false);
+          logout();
+          window.location.assign("/join");
+        }
+      }}
     />
 
     <AboutDialog open={showAbout} onOpenChange={setShowAbout} />

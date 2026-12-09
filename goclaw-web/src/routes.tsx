@@ -145,9 +145,9 @@ function WorkToolRoute({section}:{section:"agents"|"skills"|"channels"}) {
   const native=section==="agents"?<AgentsPage/>:section==="skills"?<SkillsPage/>:<RequireAdmin><ChannelsPage/></RequireAdmin>;
   if(!session)return <RequireAuth><RequireSetup><AppLayout>{native}</AppLayout></RequireSetup></RequireAuth>;
   const workLabel=section==="channels"?"Facebook Page của tôi":section==="agents"?"Agent dùng cho công việc":"Skill dùng cho công việc";
-  if(gateway&&!session.lead)return <Navigate to={base} replace/>;
+  if((gateway||company)&&!session.owner)return <Navigate to={base} replace/>;
   return <AppLayout>
-    {session.lead&&<nav aria-label="Chế độ công cụ" className="flex flex-wrap gap-4 border-b px-5 py-3 text-sm sm:px-7">
+    {session.owner&&<nav aria-label="Chế độ công cụ" className="flex flex-wrap gap-4 border-b px-5 py-3 text-sm sm:px-7">
       <Link aria-current={!gateway&&!company?"page":undefined} className={!gateway&&!company?"font-semibold text-primary":"text-muted-foreground"} to={base}>{workLabel}</Link>
       <Link aria-current={gateway?"page":undefined} className={gateway?"font-semibold text-primary":"text-muted-foreground"} to={base+"?view=gateway"}>
         {section==="channels"?"Channel GoClaw":section==="agents"?"Agent hệ thống":"Kho Skill GoClaw"}

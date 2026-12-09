@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from access_policy import is_owner
 
 VN = timezone(timedelta(hours=7))
 ACTIVE = ('Đã giao', 'Đang làm', 'Cần sửa', 'Bị chặn')
@@ -19,6 +20,10 @@ def migrate(db):
           project_id INTEGER NOT NULL, email TEXT NOT NULL, PRIMARY KEY(project_id,email)
         );
         CREATE TABLE IF NOT EXISTS locked_people (email TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS access_audit (
+          id INTEGER PRIMARY KEY, actor TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL,
+          before_value TEXT NOT NULL, after_value TEXT NOT NULL, created INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS job_history (
           id INTEGER PRIMARY KEY, job_id TEXT NOT NULL, actor TEXT NOT NULL,
           event TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL
@@ -91,7 +96,7 @@ def migrate(db):
 
 
 def manages(db, person, project_id):
-    return person['role'] == 'lead' or db.execute(
+    return is_owner(person) or db.execute(
         'SELECT 1 FROM project_managers WHERE email=? AND project_id=?',
         (person['email'], project_id)).fetchone() is not None
 

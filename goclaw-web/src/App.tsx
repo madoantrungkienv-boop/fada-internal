@@ -6,9 +6,7 @@ import { AppRoutes } from "@/routes";
 export default function App() {
   return (
     <BrowserRouter>
-      <AppProviders>
-        <FadaSessionProvider><AppRoutes /></FadaSessionProvider>
-      </AppProviders>
+      <FadaSessionProvider><AppProviders><AppRoutes /></AppProviders></FadaSessionProvider>
     </BrowserRouter>
   );
 }

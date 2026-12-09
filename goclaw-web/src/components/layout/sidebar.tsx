@@ -89,8 +89,8 @@ export function Sidebar({ collapsed, onNavItemClick }: SidebarProps) {
         {fada && <SidebarGroup label="Nội bộ Fada" collapsed={collapsed}>
           <SidebarItem to="/work" icon={ClipboardList} label="Công việc" collapsed={collapsed} exact />
           {fada.lead && <><SidebarItem to="/work/projects" icon={Building2} label="Dự án" collapsed={collapsed} />
-          <SidebarItem to="/work/members" icon={Users} label="Thành viên" collapsed={collapsed} />
           <SidebarItem to="/work/report" icon={Activity} label="Báo cáo" collapsed={collapsed} /></>}
+          {fada.owner && <SidebarItem to="/work/members" icon={Users} label="Thành viên" collapsed={collapsed} />}
           <SidebarItem to="/work/account" icon={Settings} label="Tài khoản" collapsed={collapsed} />
         </SidebarGroup>}
         <SidebarGroup label={t("groups.core")} collapsed={collapsed}>
