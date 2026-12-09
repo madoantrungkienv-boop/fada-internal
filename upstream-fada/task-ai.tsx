@@ -1,17 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useHttp } from "@/hooks/use-ws";
+import { PersonalModelForm, personalModelPath, type PersonalModelConnection } from "./personal-model-form";
 
 type Resource = { id: string; name: string };
-type Connection = { connected: boolean; kind?: string };
 const base = "/v1/fada-work";
 
 export function TaskAI({ id, revision, onDraft }: {
   id: string; revision: number; onDraft: (content: string) => void;
 }) {
   const http = useHttp();
-  const [connection, setConnection] = useState<Connection>();
+  const [connection, setConnection] = useState<PersonalModelConnection>();
   const [agents, setAgents] = useState<Resource[]>([]);
   const [skills, setSkills] = useState<Resource[]>([]);
   const [agent, setAgent] = useState("");
@@ -23,7 +23,7 @@ export function TaskAI({ id, revision, onDraft }: {
 
   useEffect(() => {
     let active = true;
-    Promise.all([http.get<Connection>(base + "/model"), http.get<Resource[]>(base + "/agents")])
+    Promise.all([http.get<PersonalModelConnection>(personalModelPath), http.get<Resource[]>(base + "/agents")])
       .then(([status, available]) => {
         if (!active) return;
         setConnection(status);
@@ -42,30 +42,11 @@ export function TaskAI({ id, revision, onDraft }: {
     return () => { active = false; };
   }, [agent, http]);
 
-  async function saveModel(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    setBusy(true);
-    setMessage("");
-    try {
-      setConnection(await http.put(base + "/model", {
-        kind: data.get("kind"), credential: data.get("credential"),
-      }));
-      form.reset();
-      setConfiguring(false);
-    } catch {
-      setMessage("Chưa lưu được kết nối model cá nhân.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function disconnect() {
     setBusy(true);
     setMessage("");
     try {
-      setConnection(await http.delete(base + "/model"));
+      setConnection(await http.delete(personalModelPath));
     } catch {
       setMessage("Chưa ngắt được kết nối model cá nhân.");
     } finally {
@@ -97,16 +78,11 @@ export function TaskAI({ id, revision, onDraft }: {
         </Button>
         {connection.connected && <Button variant="ghost" disabled={busy} onClick={() => void disconnect()}>Ngắt kết nối</Button>}
       </div>}
-      {configuring && <form onSubmit={saveModel} className="grid gap-2">
-        <label className="grid gap-1">Nhà cung cấp
-          <select className="rounded-md border bg-background p-2" name="kind" defaultValue={connection?.kind || "openai"}>
-            <option value="openai">OpenAI</option>
-            <option value="openrouter">OpenRouter</option>
-          </select>
-        </label>
-        <label className="grid gap-1">API key<Input name="credential" type="password" autoComplete="off" required /></label>
-        <Button type="submit" disabled={busy}>Lưu kết nối</Button>
-      </form>}
+      {configuring && <PersonalModelForm initialKind={connection?.kind} onSave={saved => {
+        setConnection(saved);
+        setConfiguring(false);
+        setMessage("");
+      }} />}
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="grid gap-1">Agent GoClaw
           <select className="rounded-md border bg-background p-2" value={agent}

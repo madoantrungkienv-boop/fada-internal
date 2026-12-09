@@ -136,12 +136,8 @@ async function stagingPairing(owner, tenant, account, other, lead) {
         const code = (await codeLocator.innerText()).trim().split(/\s+/).at(-1);
         const approved = await rpc(owner, 'device.pair.approve', { code });
         await page.waitForURL('**/setup', { timeout: 20000 });
-        await page.getByRole('combobox').first().click();
-        await page.getByRole('option', { name: /openrouter/i }).waitFor();
-        await page.keyboard.press('Escape');
-        page.once('dialog', dialog => dialog.accept());
-        await page.getByText('Skip setup and go to dashboard', { exact: true }).click();
-        await page.getByRole('link', { name: 'Công việc Fada' }).click();
+        await page.getByRole('heading', { name: 'Kết nối AI cá nhân' }).waitFor();
+        await page.getByRole('button', { name: 'Vào Công việc Fada', exact: true }).click();
         await page.getByRole('heading', { name: 'Việc của tôi' }).waitFor();
         await rpc(owner, 'device.pair.revoke', { senderId: approved.paired.sender_id, channel: 'browser' });
         console.log('PASS Member signs in with native Pairing UI and enters Fada work in the same session');
@@ -168,12 +164,8 @@ async function browserFlow(lead, member, subject) {
     await page.locator('form button[type=submit]').click();
     assert.equal((await validation).status(), 200);
     await page.waitForURL('**/setup', { timeout: 20000 });
-    await page.getByRole('combobox').first().click();
-    await page.getByRole('option', { name: /openrouter/i }).waitFor();
-    await page.keyboard.press('Escape');
-    page.once('dialog', dialog => dialog.accept());
-    await page.getByText('Skip setup and go to dashboard', { exact: true }).click();
-    await page.getByRole('link', { name: 'Công việc Fada' }).click();
+    await page.getByRole('heading', { name: 'Kết nối AI cá nhân' }).waitFor();
+    await page.getByRole('button', { name: 'Vào Công việc Fada', exact: true }).click();
     return page;
   }
   try {
@@ -200,7 +192,7 @@ async function browserFlow(lead, member, subject) {
     await manager.getByText('Bản nộp thủ công', { exact: true }).waitFor();
     await manager.getByRole('button', { name: 'Duyệt', exact: true }).click();
     await manager.getByText(/^Đã duyệt ·/).waitFor();
-    console.log('PASS native token login and provider selector, Lead and Member UI workflow without a model');
+    console.log('PASS native token login and personal setup, Lead and Member UI workflow without a model');
   } finally {
     await browser.close();
   }
