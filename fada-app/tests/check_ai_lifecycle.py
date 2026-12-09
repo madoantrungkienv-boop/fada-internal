@@ -192,7 +192,7 @@ with TemporaryDirectory() as directory:
             assert json.loads(post(endpoint,B,{**action,'inline':'yes'}))['location']==task
             post(endpoint,B,{**action,'action':'prepare'})
             draft=c.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=?',(task_id,B)).fetchone()[0]
-            post(task,B,{'draft':draft})
+            post(task,B,{'draft':draft,'revision':0,'assignment_version':0})
             post(task,LEAD,{'decision':'approve','revision':'1'})
             assert c.execute('SELECT status FROM jobs WHERE id=?',(task_id,)).fetchone()[0]=='Đã duyệt'
             assert c.execute('SELECT count(*) FROM personal_ai_usage WHERE email=?',(LEAD,)).fetchone()[0]==0
@@ -230,9 +230,9 @@ with TemporaryDirectory() as directory:
                     draft=active.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=? AND assignment_version=1',
                                          (task_id,a2)).fetchone()
                     assert draft and draft[0]
-                post(task,a2,{'draft':draft[0]})
+                post(task,a2,{'draft':draft[0],'revision':0,'assignment_version':1})
                 post(task,LEAD,{'decision':'changes','revision':'1','note':'Sửa nội dung'})
-                post(task,a2,{'draft':'Bản nộp đã sửa'})
+                post(task,a2,{'draft':'Bản nộp đã sửa','revision':1,'assignment_version':1})
                 post(task,LEAD,{'decision':'approve','revision':'1'},expected=409)
                 post(task,LEAD,{'decision':'approve','revision':'2'})
                 post(task,LEAD,{'decision':'complete','revision':'2'})

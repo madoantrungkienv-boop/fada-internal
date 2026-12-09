@@ -141,7 +141,7 @@ def check():
     headers,_=request('/jobs',lead,form={**payload,'project':1},expected=303)
     job=headers['Location']
     request(job,a,form={'decision':'start'},expected=303)
-    request(job,a,form={'draft':'Fixture submission'},expected=303)
+    request(job,a,form={'draft':'Fixture submission','revision':0,'assignment_version':0},expected=303)
     request(job,lead,form={'decision':'approve','revision':'1'},expected=303)
     _,board=request('/v1/fada/board',lead)
     assert b'Private task' not in board

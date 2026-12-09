@@ -8,6 +8,7 @@ from fada_views import badge, date_label, due_state, display_names, person_label
 import hmac
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -244,7 +245,7 @@ class Portal(BaseHTTPRequestHandler):
             body = f'''<form method="post" action="/ai/openrouter/callback">
 <input type="hidden" name="state" value="{state}"><input type="hidden" name="code" value="{code}">
 <button>Hoàn tất kết nối OpenRouter</button></form><script>history.replaceState(null,'','/ai/openrouter/callback')</script>'''
-            return self.send(200, page('Kết nối OpenRouter', body), [('Referrer-Policy','no-referrer')])
+            return self.send(200, page('Kết nối OpenRouter', body))
         with closing(db()) as c:
             person = self.person(c)
             if path.startswith('/v1/fada/'):
@@ -600,7 +601,8 @@ class Portal(BaseHTTPRequestHandler):
         body += '''<section><h2>Cấp lời mời</h2><form method="post" action="/team">
 <label>Email<input name="email" type="email" maxlength="254" required></label>
 <label>Vai trò<select name="role"><option value="member">Thành viên</option><option value="lead">Lead</option></select></label>
-<button>Tạo link dùng một lần</button></form></section>'''
+<button name="action" value="invite_email">Gửi email mời</button>
+<button name="action" value="invite_link">Chỉ tạo link</button></form></section>'''
         self.send(200, page('Thành viên Fada', body, person['role'], '/team'))
 
     def job_page(self, c, job, person, files, receipt, workflow, done):
@@ -651,6 +653,8 @@ class Portal(BaseHTTPRequestHandler):
         if assigned and editable:
             prepared=pipeline.editable_draft(c,job,person['email'])
             result+=f'''<form method="post" action="{url}">
+<input type="hidden" name="revision" value="{job['revision']}">
+<input type="hidden" name="assignment_version" value="{job['assignment_version']}">
 <label>Kết quả hoặc link bàn giao<textarea name="draft" required>{esc(prepared)}</textarea></label>
 <button>Nộp kết quả</button></form>'''
         if managed and job['revision']:
@@ -867,6 +871,9 @@ class Portal(BaseHTTPRequestHandler):
             if path.startswith('/job/') and path.endswith('/checklist'):
                 job_id = path.split('/')[2]
                 c.execute('BEGIN IMMEDIATE')
+                person=self.person(c)
+                if not person:
+                    return self.send(403)
                 job = c.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
                 if not can_read(c, person, job):
                     return self.send(404)
@@ -946,9 +953,17 @@ class Portal(BaseHTTPRequestHandler):
                     except (OSError,TenantProvisionError,KeyError,ValueError):
                         return self.send(503,page('Chưa cấp quyền vào tenant Fada. Hãy thử lại.',''))
                 link = invite(email)
+                message='Đã tạo link dùng một lần, có hiệu lực trong 24 giờ.'
+                if action=='invite_email':
+                    try:
+                        send_login(email,link,digest(urlsplit(link).fragment),invitation=True)
+                        message='Dịch vụ gửi thư đã tiếp nhận lời mời. Link bên dưới có thể gửi riêng nếu cần.'
+                    except (OSError,ValueError):
+                        self.log_error('Invitation email delivery unavailable')
+                        message='Chưa xác nhận gửi được email. Hãy gửi riêng link bên dưới cho thành viên.'
                 if self.headers.get('X-Fada-Client')=='native':
-                    return self.send(201,json.dumps({'invite':link}),content_type='application/json')
-                return self.send(201, page('Link mời đã tạo', f'<p>Gửi riêng link này cho {esc(email)}. Link dùng một lần trong 24 giờ.</p><pre>{esc(link)}</pre><a href="/team">Về thành viên</a>'))
+                    return self.send(201,json.dumps({'invite':link,'message':message}),content_type='application/json')
+                return self.send(201, page('Link mời đã tạo', f'<p>{esc(message)}</p><p>{esc(email)}</p><pre>{esc(link)}</pre><a href="/team">Về thành viên</a>'))
             if path == '/jobs':
                 c.execute('BEGIN IMMEDIATE')
                 person=self.person(c)
@@ -999,8 +1014,7 @@ class Portal(BaseHTTPRequestHandler):
                     c.commit()
                     return self.redirect(path)
                 if assigned and active and not decision and field('draft'):
-                    if field('assignment_version') and (not same_review or
-                            field('assignment_version')!=str(job['assignment_version'])):
+                    if not same_review or field('assignment_version')!=str(job['assignment_version']):
                         return self.send(409,page('Công việc đã thay đổi', '<p>Mở lại công việc trước khi nộp.</p>'))
                     status, note = 'Chờ duyệt', field('draft')
                     c.execute('UPDATE jobs SET draft=?,revision=revision+1 WHERE id=?',(note,job['id']))
@@ -1665,7 +1679,8 @@ confirm.addEventListener('input',check);
                 return self.send(400)
             c.execute('BEGIN IMMEDIATE')
             job = c.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
-            if not can_read(c, person, job) or (not manages(c, person, job['project_id']) and job['status'] not in ACTIVE):
+            person=self.person(c)
+            if not person or not can_read(c, person, job) or (not manages(c, person, job['project_id']) and job['status'] not in ACTIVE):
                 return self.send(403)
             if c.execute('SELECT count(*) FROM attachments WHERE job_id=?', (job_id,)).fetchone()[0] >= 10:
                 return self.send(409)
@@ -1674,12 +1689,16 @@ confirm.addEventListener('input',check);
         self.send(201)
 
 def retry_retired_resources():
+    errors=(sqlite3.Error,)
+    if os.environ.get('FADA_WORK_DATABASE_FILE'):
+        import psycopg
+        errors+=(psycopg.Error,)
     while True:
         try:
             with closing(db()) as c:
                 ai_lifecycle.cleanup(c,ROOT)
-        except sqlite3.Error:
-            pass
+        except errors:
+            logging.warning('Fada credential cleanup will retry after a database error')
         time.sleep(15)
 
 
