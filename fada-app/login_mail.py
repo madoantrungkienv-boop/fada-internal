@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
 
 
-def send_login(email, link, request_id, *, reset=False):
+def send_login(email, link, request_id, *, reset=False, invitation=False):
     key = os.environ.get('FADA_RESEND_KEY')
     if not key:
         config = Path.home() / 'mkstudio-website-staging/.env'
@@ -14,9 +14,12 @@ def send_login(email, link, request_id, *, reset=False):
     if not key:
         raise ValueError('Missing email configuration')
     action = 'đặt lại mật khẩu Fada' if reset else 'đăng nhập Fada'
-    alternative = ('\n\nNếu trang hỏi mã, dán mã sau vào ô mã đặt lại:\n'+urlsplit(link).fragment) if reset else ''
-    body = {'from':'Fada <hi@mkstudio.io.vn>', 'to':[email], 'subject':action[0].upper()+action[1:],
-            'text':f'Mở link này để {action}. Link dùng một lần và hết hạn sau 15 phút.\n\n{link}{alternative}\n\nFada'}
+    subject = 'Lời mời vào hệ thống nội bộ Fada' if invitation else action.capitalize().replace('fada','Fada')
+    expiry = '24 giờ' if invitation else '15 phút'
+    code = urlsplit(link).fragment
+    body = {'from':'Fada <hi@mkstudio.io.vn>', 'to':[email], 'subject':subject,
+            'text':f'Mở link này để {action}. Link dùng một lần và hết hạn sau {expiry}.\n\n{link}'
+                   f'\n\nNếu trang hỏi mã, dán mã sau vào ô mã:\n{code}\n\nFada'}
     request = Request('https://api.resend.com/emails', data=json.dumps(body).encode(),
                       headers={'Authorization':'Bearer '+key, 'Content-Type':'application/json',
                                'User-Agent':'FadaPortal/1.0', 'Idempotency-Key':('fada-reset-' if reset else 'fada-login-')+request_id})

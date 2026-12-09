@@ -38,6 +38,12 @@ class Database:
             self.begin()
         return self.connection.execute(sql.replace('%', '%%').replace('?', '%s'), params)
 
+    def executemany(self, sql, params):
+        if not self.writing:
+            self.begin()
+        with self.connection.cursor() as cursor:
+            cursor.executemany(sql.replace('%', '%%').replace('?', '%s'), params)
+
     def commit(self):
         if self.writing:
             self.connection.execute('COMMIT')

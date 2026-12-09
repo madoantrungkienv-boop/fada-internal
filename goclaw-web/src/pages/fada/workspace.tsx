@@ -116,7 +116,10 @@ function Members() {
     <Panel title="Mời thành viên"><Form path="/team" action={action}>
       <Field label="Email"><Input name="email" type="email" required/></Field>
       <Field label="Vai trò"><select name="role" className={selectStyle}><option value="member">Thành viên</option><option value="lead">Lead</option></select></Field>
-      <Button disabled={action.busy}>Tạo link dùng một lần</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button name="action" value="invite_email" disabled={action.busy}>Gửi email mời</Button>
+        <Button name="action" value="invite_link" variant="outline" disabled={action.busy}>Chỉ tạo link</Button>
+      </div>
     </Form>{action.invite&&<Input aria-label="Link mời dùng một lần" readOnly value={action.invite} onFocus={event=>event.target.select()}/>}</Panel>
     <Panel title="Danh sách thành viên">{data.members.map(member=><div key={member.email} className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0">
       <div className={cell}><p>{member.email}</p><p className="text-sm text-muted-foreground">{member.role==="owner"?"Owner":member.role==="lead"?"Lead":"Thành viên"}{member.locked?" · Đã khóa":""}</p></div>

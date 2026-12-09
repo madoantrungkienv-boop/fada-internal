@@ -73,7 +73,7 @@ def epoch(c,email):
 
 def bump(c,email):
     c.execute('''INSERT INTO personal_ai_credential_epochs VALUES (?,1)
-                 ON CONFLICT(email) DO UPDATE SET epoch=epoch+1''',(email,))
+                 ON CONFLICT(email) DO UPDATE SET epoch=personal_ai_credential_epochs.epoch+1''',(email,))
 
 
 def rotate(c,email):

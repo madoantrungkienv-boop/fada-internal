@@ -51,14 +51,16 @@ export function useAction(reload:()=>void, stayOnTask?:string) {
         throw new Error(parsed.querySelector('[role="status"]')?.textContent?.trim()
           ||parsed.querySelector('h1')?.textContent||"Thao tác chưa thực hiện được.");
       }
+      let notice="Đã lưu.";
       if(kind.includes("application/json")) {
-        const {location,invite}=await response.json() as {location?:string;invite?:string};
+        const {location,invite,message}=await response.json() as {location?:string;invite?:string;message?:string};
         if(invite)setInvite(invite);
+        if(message)notice=message;
         if(location?.startsWith("https://") || location?.startsWith("/join")) window.location.assign(location);
         else if(location && nativePath(location)!==stayOnTask) navigate(nativePath(location));
       }
       reload();
-      setMessage("Đã lưu.");
+      setMessage(notice);
     } catch(error) {setMessage(error instanceof Error?error.message:"Thao tác chưa thực hiện được.");}
     finally {setBusy(false);}
   }
