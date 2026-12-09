@@ -163,6 +163,7 @@ with closing(db()) as connection:
 PY
 published=1
 install_vhost "$backup/nginx.conf"
+curl -fsS --retry 8 --retry-all-errors --retry-delay 1 "$base/health" | grep -qx ok
 for role in member lead; do
     FADA_SMOKE_ROLE="$role" FADA_WORK_DATABASE_FILE=/opt/fada/work-db.dsn \
         python3 -B "$candidate/deployment/smoke_daily_production.py"
