@@ -27,7 +27,9 @@ from task_pipeline import StaleRun
 
 STAGE=Path(sys.argv[1]).resolve()
 assert STAGE.parent==Path('/opt/fada') and STAGE.name.startswith('native-staging.')
-os.environ['FADA_GOCLAW_PORT']='14631'
+port=int(os.environ.get('FADA_GOCLAW_PORT','14631'))
+assert port in (14631,14645)
+os.environ['FADA_GOCLAW_PORT']=str(port)
 tag=secrets.token_hex(5)
 A,B,LEAD,OWNER=(f'{label}-{tag}@p2.test' for label in ('a','b','lead','owner'))
 
@@ -121,8 +123,8 @@ with TemporaryDirectory() as directory:
         lifecycle.lease=original_cleanup_lease
         lifecycle.cleanup(c,root,email=A)
         assert c.execute('SELECT retired FROM personal_ai_resources WHERE provider=?',(first_provider,)).fetchone()[0]==2
-        scope=provision_actor(c,TenantDirectory(root,14631),A)
-        with original_lease(root,14631,scope,admin=True) as call:
+        scope=provision_actor(c,TenantDirectory(root,port),A)
+        with original_lease(root,port,scope,admin=True) as call:
             assert not next(p for p in call('/v1/providers')['providers'] if p['name']==first_provider)['enabled']
         print('PASS key rotation blocks old results; failed cleanup retries and disables the native provider')
 
