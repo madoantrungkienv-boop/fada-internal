@@ -104,6 +104,7 @@ def migrate(db):
         'projects': {'native_team_id':'TEXT'},
         'ai_connections': {'provider':"TEXT NOT NULL DEFAULT 'openai'"},
         'task_drafts': {'assignment_version':'INTEGER NOT NULL DEFAULT 0'},
+        'ai_login_states': {'task_id':'TEXT'},
         'native_reminder_events': {'reference':'TEXT', 'job_id':'TEXT', 'channel':'TEXT',
                                    'chat':'TEXT', 'topic':'INTEGER', 'created':'INTEGER',
                                    'message_id':'INTEGER', 'confirmed_by':'TEXT', 'confirmed_at':'INTEGER'},

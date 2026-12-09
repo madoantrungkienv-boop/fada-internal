@@ -1,0 +1,59 @@
+"""Verify the published Fada site with an isolated, single-use Member account."""
+from contextlib import closing
+from http.client import HTTPSConnection
+import json
+import re
+import secrets
+from urllib.parse import urlencode, urlsplit
+
+import portal
+
+
+base = 'https://fada.mkstudio.io.vn'
+assert portal.ORIGIN == base and str(portal.ROOT) == '/opt/fada'
+
+
+def request(path, *, cookie='', fields=None, status=200, host='fada.mkstudio.io.vn'):
+    headers = {'Cookie': cookie} if cookie else {}
+    body = None
+    if fields is not None:
+        headers.update({'Origin':base, 'Content-Type':'application/x-www-form-urlencoded'})
+        body = urlencode(fields)
+    with closing(HTTPSConnection(host, timeout=12)) as connection:
+        connection.request('POST' if fields is not None else 'GET', path, body, headers)
+        response = connection.getresponse()
+        result = response.read()
+        assert response.status == status, (path, response.status)
+        return result, response.headers
+
+
+request('/health')
+assert b'/join/forgot-password' in request('/join')[0]
+request('/work',status=302)
+request('/v1/fada/board',status=401)
+
+address = f'fada-release-{secrets.token_hex(8)}@example.invalid'
+with closing(portal.db()) as conn, conn:
+    conn.execute("INSERT INTO people (email,role) VALUES (?,'member')",(address,))
+try:
+    code = urlsplit(portal.invite(address)).fragment
+    _, headers = request('/join',fields={'key':code},status=303)
+    assert headers['Location'] == '/work'
+    setting = headers['Set-Cookie']
+    assert '; Secure;' in setting and '; HttpOnly;' in setting
+    cookie = setting.split(';',1)[0]
+    work = request('/work',cookie=cookie)[0]
+    asset = re.search(rb'/fada-ui/assets/index-[\w-]+\.js',work)
+    assert asset
+    request(asset.group().decode())
+    session = json.loads(request('/v1/fada/session',cookie=cookie)[0])
+    board = json.loads(request('/v1/fada/board',cookie=cookie)[0])
+    assert session['email']==address and session['role']=='member'
+    assert not board['tasks'] and not board['projects']
+    request('/goclaw/access',cookie=cookie,status=410)
+    request('/v1/fada/team',cookie=cookie,status=403)
+finally:
+    with closing(portal.db()) as conn, conn:
+        for table in ('sessions','invites','people'):
+            conn.execute(f'DELETE FROM {table} WHERE email=?',(address,))
+print('PASS production Fada health, one-time login, protected task board and server-only gateway access')

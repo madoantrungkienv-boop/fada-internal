@@ -22,14 +22,12 @@ Nhánh PR 2 bắt đầu từ main tại commit dc3d6e77928de504aaf9066601dc6cb8
 | Đổi, ngắt hoặc khóa tài khoản đang chạy | Đạt với upstream mô phỏng. Kết quả cũ không được lưu, B tiếp tục chạy. Ca dọn dẹp bị lỗi rồi chạy lại đã vô hiệu hóa provider ở gateway staging thật. |
 | Giao, nhận, chạy, nộp, duyệt | Đạt qua HTTP với inference mô phỏng. Lead không có lượt inference trong ledger của ca này. |
 | Hồi quy PR 1 trên bản PR 2 | Đạt trên Edge với cả năm nhóm truy cập. HTTP, WebSocket, audit, migration và rollback SQLite vẫn qua các ca hồi quy. |
-| Usage thực tế của Member A, Member B và Lead | Chờ hai kết nối được nhập trên staging và báo cáo từ nhà cung cấp. |
+| Đối chiếu usage theo tài khoản ngoài hệ thống | Loại khỏi phạm vi bản triển khai theo quyết định của Fada. |
 
-Chạy tests/check_personal_tenants.py và tests/check_ai_lifecycle.py với đối số là thư mục stack staging độc lập. Script tests/start_pr2_usage_stage.sh dựng môi trường browser riêng qua cổng 14635. Sau khi hai Member tự kết nối, chạy tests/run_live_usage.py --run trên fixture này. Script ghi một dấu đánh dấu trước mỗi lượt thật để tránh tự động gửi lại nếu kết quả chưa rõ.
-
-OpenRouter có thể cung cấp tổng usage theo key qua API key metadata. Với nguồn không truy cập được số liệu theo key, đối chiếu run ID, thời gian UTC, model và usage ở dashboard nhà cung cấp. Cần đủ ba nguồn A, B và Lead trong cùng cửa sổ đo trước khi mở PR.
+Chạy tests/check_personal_tenants.py và tests/check_ai_lifecycle.py với đối số là thư mục stack staging độc lập. Bản triển khai dùng kiểm thử cách ly thực thi và kết nối model ở staging với phản hồi inference mô phỏng, cùng kiểm thử luồng làm việc thủ công trên trình duyệt.
 
 ## Migration và rollback
 
-Migration SQLite chỉ bổ sung bảng và cấp tenant khi tài khoản lần đầu dùng phần runtime mới. Trước cutover riêng, chạy deployment/retire_legacy_ai.py ở chế độ chỉ đọc để kiểm kê provider Fada từ luồng cũ còn hoạt động ở master. Chỉ dùng --apply trong cửa sổ được cấp phép. Provider có chủ sở hữu không xác minh được phải kiểm tra thủ công. Ghi lại danh sách disable trong nhật ký vận hành qua công cụ gateway. Chưa triển khai production.
+Migration SQLite bổ sung schema và cấp tenant khi tài khoản lần đầu dùng phần runtime mới. Dùng deployment/retire_legacy_ai.py ở chế độ chỉ đọc để kiểm kê provider Fada từ luồng cũ còn hoạt động ở master. Chỉ dùng --apply trong cửa sổ được cấp phép. Provider có chủ sở hữu chưa xác minh cần được kiểm tra thủ công.
 
 Nếu rollback, dừng Portal và giữ snapshot SQLite cùng dữ liệu gateway trong cửa sổ bảo trì. Không bật lại đường chạy shared/master hoặc provider đã vô hiệu hóa. Giữ lại ledger, mapping và các bản nộp mới khi phục hồi.

@@ -1156,7 +1156,7 @@ class Portal(BaseHTTPRequestHandler):
                                                authorize=self.person)
                 if result is None:
                     return failure('Hãy kết nối tài khoản AI của bạn trước.',409)
-                return self.redirect(return_url)
+                return self.redirect('/job/'+task_id if task and mode=='work' and field('inline')=='yes' else return_url)
             return self.send(400)
         except pipeline.StaleRun:
             c.rollback()
@@ -1369,7 +1369,7 @@ class Portal(BaseHTTPRequestHandler):
         expected_epoch=ai_lifecycle.epoch(c,email)
         previous=ai_lifecycle.connection(c,email)
         row = c.execute("""DELETE FROM ai_login_states WHERE state=? AND email=? AND session=? AND expires>?
-                           RETURNING verifier""",
+                           RETURNING verifier,task_id""",
                         (digest(field('state')), email, self.session_ref(), int(time.time()))).fetchone()
         c.commit()
         if not row or not field('code'):
@@ -1393,22 +1393,29 @@ class Portal(BaseHTTPRequestHandler):
                      provider=excluded.provider,model=excluded.model""",
                   (email, vault.encrypt(key.encode()), ai_login.DEFAULT_MODEL))
         c.commit()
+        if row['task_id'] and pipeline.context(c,person,row['task_id'],'work'):
+            return self.redirect('/work/tasks/'+row['task_id'])
         return self.redirect('/ai?connection=ok')
 
     def save_ai(self, c, person, field):
         email = person['email']
         action = field('action')
         c.execute('BEGIN IMMEDIATE')
-        if not self.person(c):
+        person=self.person(c)
+        if not person:
             return self.send(403)
+        task_id=field('task')
+        if task_id and not pipeline.context(c,person,task_id,'work'):
+            return self.send(404)
         if action == 'openrouter':
             ai_lifecycle.bump(c,email)
             state = secrets.token_urlsafe(32)
             url, verifier = ai_login.authorize(ORIGIN, state)
             now = int(time.time())
             c.execute('DELETE FROM ai_login_states WHERE expires<=? OR email=?', (now, email))
-            c.execute('INSERT INTO ai_login_states VALUES (?,?,?,?,?)', (
-                digest(state), email, self.session_ref(), cipher(ROOT).encrypt(verifier.encode()), now+600))
+            c.execute('''INSERT INTO ai_login_states(state,email,session,verifier,expires,task_id)
+                         VALUES (?,?,?,?,?,?)''', (
+                digest(state), email, self.session_ref(), cipher(ROOT).encrypt(verifier.encode()), now+600,task_id or None))
             c.commit()
             return self.redirect(url)
         if action == 'settings':
@@ -1435,7 +1442,7 @@ class Portal(BaseHTTPRequestHandler):
         else:
             return self.send(400)
         c.commit()
-        self.redirect('/ai')
+        return self.redirect('/job/'+task_id if task_id else '/ai')
 
     def run_ai(self, c, person, job_id, profile, engine, skill):
         job = c.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()

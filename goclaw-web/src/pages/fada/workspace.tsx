@@ -11,13 +11,14 @@ type Fields = Record<string,string>;
 type Item = {id:string;name:string;instructions:string;shared?:boolean};
 type Member = {email:string;name?:string;role?:string;locked?:boolean};
 type Project = {id:number;name:string;topic?:number;native_team_id?:string};
-type Work = {id:string;title:string;status:string;due:string;timing:string;project:string;projectId:number;owner:string;assignee:string;publish:boolean};
+type Work = {id:string;title:string;status:string;due:string;timing:string;project:string;projectId:number;owner:string;assignee:string;managed:boolean;publish:boolean};
 type BoardData = {tasks:Work[];states:string[];projects:Project[];people:Member[]};
 type Channel = {page_id?:string;label?:string;version?:string};
 type JobData = Omit<Work,"owner"|"projectId"|"publish"> & {
   brief:string;dueValue:string;editable:boolean;assigned:boolean;managed:boolean;revision:number;
   result:string;draft:string;files:{id:string;name:string;media:boolean}[];
   reviews:{actor:string;event:string;note:string}[];mode?:string;ai?:string;
+  tools?:{connected:boolean;agents:Pick<Item,"id"|"name"|"shared">[];skills:Pick<Item,"id"|"name"|"shared">[]};
   requiresPublish:boolean;channel?:Channel;approval?:{page_id:string;asset_id:string};receipt?:{permalink?:string;status:string};
 };
 type AgentData = {items:Item[];skills:Item[];output?:string;task?:{id:string;title:string;brief:string;mode:string}};
@@ -288,24 +289,46 @@ export function FadaPage({section}:{section?:string}) {
 }
 
 function Board() {
+  const session=useFadaSession();
   const {data,error,reload}=useFadaData<BoardData>("board");
   const action=useAction(reload);
   const [filter,setFilter]=useState("");
   const url=useLocation();
   if(!data)return <Waiting error={error}/>;
   const owner=new URLSearchParams(url.search).get("assignee");
-  const tasks=data.tasks.filter(item=>(!filter||item.status===filter||item.timing===filter)&&(!owner||item.assignee===owner));
-  const manager=data.projects.length>0;
-  return <Shell title={manager?"Công việc":"Việc của tôi"}>
+  const visible=data.tasks.filter(item=>!owner||item.assignee===owner);
+  const canAssign=data.projects.length>0;
+  const manager=Boolean(session?.lead||canAssign);
+  const filters=[
+    {label:"Quá hạn",key:"overdue",matches:(job:Work)=>job.timing==="overdue"},
+    {label:"Chờ duyệt",key:"review",matches:(job:Work)=>job.status==="Chờ duyệt"&&(!manager||job.managed)},
+    {label:"Sắp đến hạn",key:"today",matches:(job:Work)=>job.timing==="today"},
+  ];
+  const tasks=visible.filter(job=>filters.find(item=>item.key===filter)?.matches(job)??true);
+  function taskLink(job:Work) {
+    return <Link key={job.id} to={"/work/tasks/"+job.id} className={cell+" block rounded-lg border bg-muted/40 p-3 hover:bg-muted"}>
+      <strong>{job.title}</strong>
+      <p className="text-xs text-muted-foreground">{job.due} · {job.project}{manager&&" · "+job.owner}</p>
+      {job.timing==="overdue"&&<span className="text-xs font-medium text-destructive">Quá hạn</span>}
+    </Link>;
+  }
+  return <Shell title={manager?"Bảng công việc":"Việc của tôi"}>
     <Status action={action}/>
     <div className="grid grid-cols-3 gap-2">
-      {[["Chờ duyệt","Chờ duyệt"],["Quá hạn","overdue"],["Sắp đến hạn","today"]].map(([name,key])=>
+      {filters.map(({label,key,matches})=>
         <Button key={key} variant={filter===key?"default":"outline"} className="h-auto min-w-0 whitespace-normal px-2 text-center"
-          onClick={()=>setFilter(filter===key?"":key??"")}>
-          {name} · {data.tasks.filter(task=>task.status===key||task.timing===key).length}
+          onClick={()=>setFilter(filter===key?"":key)} aria-pressed={filter===key}>
+          {label} · {visible.filter(matches).length}
         </Button>)}
     </div>
-    {manager && <details className="rounded-xl border bg-card p-4"><summary className="cursor-pointer font-medium">Giao việc</summary>
+    {manager&&!filter&&<div className="grid gap-3 md:grid-cols-2">{filters.slice(0,2).map(({key,label,matches})=>{
+      const urgent=visible.filter(matches);
+      return <Panel key={key} title={label}>
+        {urgent.length?urgent.slice(0,3).map(taskLink):<p className="text-sm text-muted-foreground">Không có việc {label.toLowerCase()}.</p>}
+        {urgent.length>3&&<Button variant="link" onClick={()=>setFilter(key)}>Xem tất cả {urgent.length} việc</Button>}
+      </Panel>;
+    })}</div>}
+    {canAssign && <details className="rounded-xl border bg-card p-4"><summary className="cursor-pointer font-medium">Tạo và giao việc</summary>
       <div className="pt-4"><Form path="/jobs" action={action}>
         <Field label="Tên công việc"><Input name="title" maxLength={160} required/></Field>
         <Field label="Brief và yêu cầu bàn giao"><Textarea name="brief" required/></Field>
@@ -316,33 +339,80 @@ function Board() {
           <Field label="Ưu tiên"><select name="priority" className={selectStyle}><option>Bình thường</option><option>Cao</option></select></Field>
         </div>
         <label className="flex gap-2 text-sm"><input type="checkbox" name="requires_publish" value="yes"/>Cần đăng Facebook sau khi duyệt</label>
-        <Button disabled={action.busy}>Giao việc</Button>
+        <Button disabled={action.busy||!data.people.length}>Giao việc</Button>
       </Form></div>
     </details>}
     <div className="grid gap-3 lg:grid-cols-2">{data.states.filter(state=>tasks.some(j=>j.status===state)).map(state=><Panel key={state} title={state}>
-      {tasks.filter(job=>job.status===state).map(job=><Link key={job.id} to={"/work/tasks/"+job.id} className={cell+" block rounded-lg border bg-muted/40 p-3 hover:bg-muted"}>
-        <strong>{job.title}</strong><p className="text-xs text-muted-foreground">{job.due} · {job.project}{manager&&" · "+job.owner}</p>
-      </Link>)}
+      {tasks.filter(job=>job.status===state).map(taskLink)}
     </Panel>)}</div>
     {!tasks.length&&<Panel title="Chưa có công việc trong nhóm này">{filter&&<Button variant="outline" onClick={()=>setFilter("")}>Xem tất cả</Button>}</Panel>}
   </Shell>;
 }
 
+function TaskAgent({id,tools,action}:{id:string;tools:NonNullable<JobData["tools"]>;action:FormAction}) {
+  const [chosen,setChosen]=useState("");
+  const selected=tools.agents.some(agent=>agent.id===chosen)?chosen:tools.agents[0]?.id;
+  if(!tools.connected)return <details className="rounded-md border p-3">
+    <summary className="cursor-pointer font-medium">Kết nối model để dùng agent</summary>
+    <div className="space-y-3 pt-3">
+      <Button type="button" variant="outline" disabled={action.busy}
+        onClick={()=>void action.send("/ai",{action:"openrouter",task:id})}>Đăng nhập bằng OpenRouter</Button>
+      <Form path="/ai" action={action}>
+        <input type="hidden" name="task" value={id}/>
+        <input type="hidden" name="action" value="save"/>
+        <Field label="Khóa OpenAI API"><Input name="key" type="password" autoComplete="off" required/></Field>
+        <Field label="Mô hình"><Input name="model" defaultValue="gpt-4.1-mini" required/></Field>
+        <Button disabled={action.busy}>Lưu kết nối</Button>
+      </Form>
+    </div>
+  </details>;
+  if(!selected)return <Go to={"/agents?task="+id+"&mode=work"}>Tạo agent cho công việc</Go>;
+  return <Form path={"/ai/agents/"+selected} action={action}>
+    <input type="hidden" name="task" value={id}/>
+    <input type="hidden" name="mode" value="work"/>
+    <input type="hidden" name="inline" value="yes"/>
+    <Field label="Agent"><select className={selectStyle} value={selected} onChange={event=>setChosen(event.target.value)}>
+      {tools.agents.map(agent=><option key={agent.id} value={agent.id}>{agent.name}{agent.shared?" · Dự án":""}</option>)}
+    </select></Field>
+    <Field label="Skill"><select className={selectStyle} name="skill">
+      <option value="">Không dùng skill</option>
+      {tools.skills.map(skill=><option key={skill.id} value={skill.id}>{skill.name}{skill.shared?" · Dự án":""}</option>)}
+    </select></Field>
+    <Field label="Yêu cầu thêm cho agent"><Textarea name="request" maxLength={24000} rows={2}/></Field>
+    <div className="flex flex-wrap items-center gap-3">
+      <Button name="action" value="run" disabled={action.busy}>{action.busy?"Đang xử lý…":"Chạy agent"}</Button>
+      <Go to={"/agents?task="+id+"&mode=work"}>Quản lý agent</Go>
+    </div>
+  </Form>;
+}
+
 export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
   const {data:j,error,reload}=useFadaData<JobData>("job/"+id);
-  const action=useAction(reload,embedded?"/work/tasks/"+id:undefined);
+  const action=useAction(reload,"/work/tasks/"+id);
+  const [draft,setDraft]=useState<string|null>(null);
   if(!j)return <Waiting error={error}/>;
   const path="/job/"+id;
   const control=j.managed && j.revision>0, write=j.assigned && j.editable;
   const detail=<>
-    {!embedded&&<Go to="/work">← Công việc</Go>}
+    {!embedded&&<Go to="/work">{j.managed?"← Bảng công việc":"← Việc của tôi"}</Go>}
     <div className="flex flex-wrap gap-2 text-sm"><strong>{j.status}</strong><span>{j.project} · {j.due}</span></div>
     <Status action={action}/>
+    <Panel title="Brief và tài liệu">
+      <Result text={j.brief}/>
+      <a href={path+"/download"} className="text-primary underline">Tải brief và tài liệu</a>
+      {j.files.map(f=><a key={f.id} href={"/attachment/"+f.id} className="block text-primary underline">{f.name}</a>)}
+      {(j.managed||write)&&<label className="block text-sm">{j.managed?"Thêm tài liệu":"Đính kèm tệp bàn giao"}<Input type="file" disabled={action.busy} onChange={async event=>{
+        const file=event.currentTarget.files?.[0];if(!file)return;
+        const response=await fetch(path+"/attachments",{method:"POST",headers:{"X-Fada-Filename":encodeURIComponent(file.name)},body:file});
+        if(response.ok)reload();else window.alert("Chưa tải được tệp. Giới hạn 4 MB mỗi tệp.");
+      }}/></label>}
+    </Panel>
+    {write&&j.status!=="Đang làm"&&<Button disabled={action.busy} onClick={()=>void action.send(path,{decision:"start"})}>Nhận việc</Button>}
     <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <Panel title="Kết quả và nhận xét">
         {!!j.result&&<Result text={j.result}/>}
         {j.reviews.map((note,index)=><div key={index} className="rounded-md border p-3"><strong>{note.event}</strong><Result text={note.note}/></div>)}
-        {write&&<Form path={path} action={action}><Field label="Kết quả hoặc link bàn giao"><Textarea name="draft" defaultValue={j.draft} required/></Field><Button disabled={action.busy}>Nộp kết quả</Button></Form>}
+        {write&&<Form path={path} action={action}><Field label="Kết quả hoặc link bàn giao"><Textarea name="draft" value={draft??j.draft} onChange={event=>setDraft(event.target.value)} rows={5} required/></Field><Button disabled={action.busy}>Nộp kết quả</Button></Form>}
         {control&&<Form path={path} action={action}>
           <input type="hidden" name="revision" value={j.revision}/>
           <Field label="Nhận xét"><Textarea name="note" maxLength={800}/></Field>
@@ -357,24 +427,20 @@ export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
             {j.status==="Đã duyệt"&&!j.requiresPublish&&<Button name="decision" value="complete" disabled={action.busy}>Hoàn thành</Button>}
           </div>
         </Form>}
-        {j.ai&&<details className="rounded border p-3"><summary>Kết quả agent của bạn</summary><Result text={j.ai}/></details>}
+        {j.ai&&!write&&<details className="rounded border p-3"><summary>Kết quả agent của bạn</summary><Result text={j.ai}/></details>}
         {j.receipt?.permalink&&<Result text={j.receipt.permalink}/>}
       </Panel>
       <div className="space-y-4">
-        <Panel title="Yêu cầu và tài liệu">
-          <Result text={j.brief}/>
-          <a href={path+"/download"} className="text-primary underline">Tải brief và tài liệu</a>
-          {j.files.map(f=><a key={f.id} href={"/attachment/"+f.id} className="block text-primary underline">{f.name}</a>)}
-          {(j.managed||write)&&<label className="block text-sm">{j.managed?"Thêm tài liệu":"Đính kèm tệp bàn giao"}<Input type="file" disabled={action.busy} onChange={async event=>{
-            const file=event.currentTarget.files?.[0];if(!file)return;
-            const response=await fetch(path+"/attachments",{method:"POST",headers:{"X-Fada-Filename":encodeURIComponent(file.name)},body:file});
-            if(response.ok)reload();else window.alert("Chưa tải được tệp. Giới hạn 4 MB mỗi tệp.");
-          }}/></label>}
-        </Panel>
-        {write&&<Panel title="Thực hiện công việc">
-          {j.status!=="Đang làm"&&<Button disabled={action.busy} onClick={()=>void action.send(path,{decision:"start"})}>Nhận việc</Button>}
-          <Go to={"/agents?task="+id+"&mode=work"}>Dùng agent và skill</Go>
-          <Form path={path} action={action}><Field label="Lý do bị chặn"><Input name="note" required/></Field><Button name="decision" value="block" variant="outline" disabled={action.busy}>Báo bị chặn</Button></Form>
+        {write&&<Panel title="Hỗ trợ bằng AI">
+          {j.tools&&<TaskAgent id={id} tools={j.tools} action={action}/>}
+          {j.ai&&<div className="space-y-2 rounded-md border p-3">
+            <h3 className="font-medium">Kết quả agent gần nhất</h3>
+            <Result text={j.ai}/>
+            <Button variant="outline" onClick={()=>setDraft(current=>[current??j.draft,j.ai].filter(Boolean).join("\n\n"))}>Thêm vào ô nộp bài</Button>
+          </div>}
+          <details className="rounded-md border p-3"><summary className="cursor-pointer">Báo bị chặn</summary>
+            <div className="pt-3"><Form path={path} action={action}><Field label="Lý do bị chặn"><Input name="note" required/></Field><Button name="decision" value="block" variant="outline" disabled={action.busy}>Lưu lý do</Button></Form></div>
+          </details>
         </Panel>}
         {j.mode==="review"&&<Panel title="Kiểm tra bản nộp"><Go to={"/agents?task="+id+"&mode=review"}>Kiểm tra bằng agent của tôi</Go></Panel>}
         {j.mode==="publish"&&j.approval&&<Panel title="Đăng bản đã duyệt">

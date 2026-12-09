@@ -189,7 +189,7 @@ with TemporaryDirectory() as directory:
             post(endpoint,B,action,expected=502)
             assert c.execute('SELECT count(*) FROM task_ai_results WHERE job_id=?',(task_id,)).fetchone()[0]==0
             bridge.lease=staged_lease
-            post(endpoint,B,action)
+            assert json.loads(post(endpoint,B,{**action,'inline':'yes'}))['location']==task
             post(endpoint,B,{**action,'action':'prepare'})
             draft=c.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=?',(task_id,B)).fetchone()[0]
             post(task,B,{'draft':draft})
