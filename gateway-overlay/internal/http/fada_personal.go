@@ -34,6 +34,7 @@ func isFadaPersonalCapability(auth authResult, now time.Time) bool {
 type FadaPersonalHandler struct {
 	personal fadaPersonalProviders
 	keys     store.APIKeyStore
+	work     *fadaWorkRuntime
 }
 
 func NewFadaPersonalHandler(personal fadaPersonalProviders, keys store.APIKeyStore) *FadaPersonalHandler {
@@ -86,6 +87,7 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, value)
 	}
 	const base = "/v1/fada-runtime/personal"
+	h.registerWorkRoutes(bind, input, send, base)
 	mux.HandleFunc("POST "+base+"/revoke-owner", func(w http.ResponseWriter, r *http.Request) {
 		auth := resolveAuth(r)
 		if pkgGatewayToken == "" || !tokenMatch(extractBearerToken(r), pkgGatewayToken) ||

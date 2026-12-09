@@ -17,7 +17,7 @@ class ModelUnavailable(ValueError):
     pass
 
 
-def run(c,root,email,connection,messages,*,authorize,read_task=None):
+def run(c,root,email,connection,messages,*,authorize,read_task=None,native_task=None):
     if authorize is None:
         raise TenantProvisionError('An authenticated Portal session is required')
     generation=epoch(c,email)+1
@@ -54,14 +54,19 @@ def run(c,root,email,connection,messages,*,authorize,read_task=None):
                 if not cleanup_company(c,root,email=email):
                     raise ModelUnavailable('Chưa xác nhận ngắt khóa AI cũ.')
                 ref=reference(call)
-            params={'provider_id':ref,'generation':generation,'model':connection['model'],
-                    'messages':messages,'task_reader':read_task is not None}
+            params={'provider_id':ref,'generation':generation,'model':connection['model']}
+            if native_task:
+                params.update(native_task)
+                endpoint=PERSONAL+'/work/run'
+            else:
+                params.update(messages=messages,task_reader=read_task is not None)
+                endpoint=PERSONAL+'/run'
             recheck()
-            result=call(PERSONAL+'/run',params)
+            result=call(endpoint,params)
             tokens=(result.get('usage') or {}).get('total_tokens')
             tool_calls=result.get('tool_calls') or []
             if tool_calls:
-                if read_task is None or len(tool_calls)!=1:
+                if native_task or read_task is None or len(tool_calls)!=1:
                     raise ModelUnavailable('Agent yêu cầu công cụ ngoài phạm vi.')
                 tool=tool_calls[0]
                 tool_id=tool.get('id','')

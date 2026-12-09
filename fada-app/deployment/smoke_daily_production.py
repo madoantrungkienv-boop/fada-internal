@@ -6,9 +6,13 @@ import os
 import re
 import secrets
 from urllib.parse import urlencode, urlsplit
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import portal
-from company_workspace import configured_tenant_id
+from company_workspace import configured_tenant_id,enroll
+from native_gateway import access,identity
+from personal_tenants import TenantDirectory
 
 
 base = 'https://fada.mkstudio.io.vn'
@@ -37,12 +41,18 @@ request('/v1/fada/board',status=401)
 address = f'fada-release-{secrets.token_hex(8)}@example.invalid'
 role = os.environ.get('FADA_SMOKE_ROLE', 'member')
 assert role in ('lead', 'member')
+tenant=configured_tenant_id()
+native=portal.goclaw_work.enabled()
+port=portal.ai_lifecycle.gateway_port()
 with closing(portal.db()) as conn, conn:
     conn.execute('INSERT INTO people (email,role) VALUES (?,?)',(address,role))
     old_task = conn.execute('SELECT id,project_id FROM jobs ORDER BY id LIMIT 1').fetchone() if role == 'lead' else None
     if old_task:
         conn.execute('INSERT INTO project_managers VALUES (?,?)', (old_task['project_id'],address))
 try:
+    if native:
+        with closing(portal.db()) as conn:
+            enroll(conn,TenantDirectory(portal.ROOT,port),address,tenant)
     code = urlsplit(portal.invite(address)).fragment
     _, headers = request('/join',fields={'key':code},status=303)
     assert headers['Location'] == '/'
@@ -67,7 +77,10 @@ try:
         assert task['id']==task_id and task['managed']
     else:
         assert not board['tasks'] and not board['projects']
-    tenant=configured_tenant_id()
+    if native:
+        assert session['nativeWork']
+        for category in ('agents','skills'):
+            assert isinstance(json.loads(request('/v1/fada/work/'+category,cookie=cookie)[0])['items'],list)
     if tenant:
         assert session['companyWorkspace'] and session['gatewayTenant']==tenant
         chat=json.loads(request('/v1/fada/chat',cookie=cookie)[0])
@@ -84,6 +97,15 @@ finally:
     with closing(portal.db()) as conn, conn:
         for table in ('sessions','invites','project_managers','people'):
             conn.execute(f'DELETE FROM {table} WHERE email=?',(address,))
+    if native:
+        remove=Request(f'http://127.0.0.1:{port}/v1/tenants/{tenant}/users/{identity(address)}',method='DELETE',
+                       headers={'Authorization':'Bearer '+access(portal.ROOT),'X-GoClaw-User-Id':'system'})
+        try:
+            with urlopen(remove,timeout=8) as response:
+                response.read()
+        except HTTPError as error:
+            if error.code!=404:
+                raise
 print(f'PASS production Fada health, {role} one-time login, protected task board and server-only gateway access')
 if old_task:
     print('PASS existing task on the legacy public URL, work board and Teams')

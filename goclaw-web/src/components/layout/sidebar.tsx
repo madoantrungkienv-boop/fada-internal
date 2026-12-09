@@ -104,7 +104,7 @@ export function Sidebar({ collapsed, onNavItemClick }: SidebarProps) {
         </SidebarGroup>}
         {fada?.companyWorkspace&&fada.owner&&<SidebarGroup label="Quản trị hệ thống" collapsed={collapsed}>
           <SidebarItem to={ROUTES.PROVIDERS} icon={Cpu} label="Provider công ty" collapsed={collapsed}/>
-          <SidebarItem to="/agents?view=gateway" icon={Bot} label="Agent hệ thống" collapsed={collapsed}/>
+          {!fada.nativeWork&&<SidebarItem to="/agents?view=gateway" icon={Bot} label="Agent hệ thống" collapsed={collapsed}/>}
           <SidebarItem to="/channels?view=company" icon={Radio} label="Nhắc việc Telegram" collapsed={collapsed}/>
         </SidebarGroup>}
         {!fada?.companyWorkspace&&<>

@@ -26,6 +26,7 @@ import account_password
 import ai_lifecycle
 import company_chat
 import company_knowledge
+import goclaw_work
 from company_inference import ModelUnavailable
 from company_workspace import configured_tenant_id,enroll
 from personal_tenants import TenantDirectory,TenantProvisionError
@@ -250,12 +251,12 @@ class Portal(BaseHTTPRequestHandler):
                 if not person:
                     return self.send(401,'{}',content_type='application/json')
                 try:
-                    data=native_api.data(c,person,path[len('/v1/fada/'):],parse_qs(urlsplit(self.path).query),ROOT)
+                    data=native_api.data(c,person,path[len('/v1/fada/'):],parse_qs(urlsplit(self.path).query),ROOT,self.person)
                 except PermissionError:
                     return self.send(403,'{}',content_type='application/json')
                 except LookupError:
                     return self.send(404,'{}',content_type='application/json')
-                except TenantProvisionError:
+                except (TenantProvisionError,GatewayError,OSError,ValueError):
                     return self.send(503,'{}',content_type='application/json')
                 return self.send(200,json.dumps(data,ensure_ascii=False),content_type='application/json')
             if path == '/_owner-auth':
@@ -534,6 +535,18 @@ class Portal(BaseHTTPRequestHandler):
             member = field('member')
             if action in ('share_agent','share_skill','revoke_agent','revoke_skill'):
                 verb,kind=action.split('_',1)
+                if goclaw_work.enabled() and verb=='share':
+                    item=field('resource')
+                    try:
+                        items=goclaw_work.catalogue(c,ROOT,person,self.person,kind+'s')['items']
+                    except (OSError,ValueError,GatewayError,TenantProvisionError):
+                        return self.send(503,page('GoClaw chưa phản hồi',''))
+                    if not any(row['id']==item and row.get('owned') for row in items):
+                        return self.send(403,page('Không thể chia sẻ tài nguyên này',''))
+                    c.execute('INSERT INTO project_ai_grants VALUES (?,?,?,?) ON CONFLICT(project_id,kind,item_id) DO NOTHING',
+                              (project,kind,item,person['email']))
+                    c.commit()
+                    return self.redirect('/jobs/projects')
                 if not pipeline.project_grant(c,person,project,kind,field('resource'),revoke=verb=='revoke'):
                     return self.send(403,page('Không thể thay đổi tài nguyên chia sẻ',''))
                 return self.redirect('/jobs/projects')
@@ -541,8 +554,8 @@ class Portal(BaseHTTPRequestHandler):
                 return self.send(403)
             if action == 'grant' and c.execute("""SELECT 1 FROM people WHERE email=? AND role IN ('member','lead')
                                                    AND email NOT IN (SELECT email FROM locked_people)""",(member,)).fetchone():
-                c.execute('INSERT INTO project_managers VALUES (?,?) ON CONFLICT(project_id,email) DO NOTHING', (project, member))
-                audit_change=c.execute('SELECT changes()').fetchone()[0]
+                audit_change=c.execute('INSERT INTO project_managers VALUES (?,?) ON CONFLICT(project_id,email) DO NOTHING',
+                                       (project, member)).rowcount
                 if audit_change:
                     access.audit(c,person['email'],member,'project_grant','',str(project))
             elif action == 'revoke':
@@ -783,6 +796,29 @@ class Portal(BaseHTTPRequestHandler):
             person = self.person(c)
             if not person:
                 return self.send(403)
+            work_run=re.fullmatch(r'/job/([a-f0-9]{32})/run-goclaw',path)
+            work_category={'/ai/work/agents':'agents','/ai/work/skills':'skills'}.get(path)
+            if work_run or work_category:
+                if not goclaw_work.enabled():
+                    return self.send(404)
+                try:
+                    if work_run:
+                        goclaw_work.run(c,ROOT,person,self.person,work_run[1],field('mode'),field('agent'),field('skill'),field('request'))
+                    else:
+                        goclaw_work.catalogue(c,ROOT,person,self.person,work_category,
+                            fields={'name':field('name'),'instructions':field('instructions'),'resource':field('resource')})
+                except LookupError:
+                    return self.send(404)
+                except pipeline.StaleRun:
+                    c.rollback()
+                    return self.send(409,page('Task hoặc quyền truy cập đã thay đổi',''))
+                except ModelUnavailable as error:
+                    c.rollback()
+                    return self.send(409,page(str(error),''))
+                except (OSError,ValueError,GatewayError,TenantProvisionError):
+                    c.rollback()
+                    return self.send(502,page('GoClaw chưa thực hiện được. Kiểm tra Agent, Skill và kết nối model.',''))
+                return self.send(204)
             knowledge=re.fullmatch(r'/ai/(memory|vault)(?:/([a-f0-9]{32}))?',path)
             if knowledge:
                 kind,item=knowledge.groups()

@@ -12,10 +12,10 @@ export function nativePath(path:string):string {
   return ({"/account":"/work/account","/report":"/work/report","/team":"/work/members","/integrations":"/channels?view=company"} as Record<string,string>)[path] ?? path;
 }
 
-export function useFadaData<T>(route:string) {
+export function useFadaData<T>(route:string, includeSearch=true) {
   const location=useLocation();
   const [revision,setRevision]=useState(0);
-  const key=route+location.search;
+  const key=route+(includeSearch?location.search:"");
   const [result,setResult]=useState<{key:string;data:T|null;error:string}>({key,data:null,error:""});
   useEffect(()=>{
     const controller=new AbortController();
