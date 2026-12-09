@@ -1,0 +1,22 @@
+import json
+import os
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+
+def send_login(email, link, request_id, *, reset=False):
+    key = os.environ.get('FADA_RESEND_KEY')
+    if not key:
+        config = Path.home() / 'mkstudio-website-staging/.env'
+        key = next((line.partition('=')[2].strip().strip('"').strip("'")
+                    for line in config.read_text().splitlines() if line.startswith('RESEND_API_KEY=')), '')
+    if not key:
+        raise ValueError('Missing email configuration')
+    action = 'đặt lại mật khẩu Fada' if reset else 'đăng nhập Fada'
+    body = {'from':'Fada <hi@mkstudio.io.vn>', 'to':[email], 'subject':action[0].upper()+action[1:],
+            'text':f'Mở link này để {action}. Link dùng một lần và hết hạn sau 15 phút.\n\n{link}\n\nFada'}
+    request = Request('https://api.resend.com/emails', data=json.dumps(body).encode(),
+                      headers={'Authorization':'Bearer '+key, 'Content-Type':'application/json',
+                               'User-Agent':'FadaPortal/1.0', 'Idempotency-Key':('fada-reset-' if reset else 'fada-login-')+request_id})
+    with urlopen(request, timeout=12) as response:
+        response.read()

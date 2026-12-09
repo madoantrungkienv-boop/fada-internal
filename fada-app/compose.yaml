@@ -1,0 +1,44 @@
+name: fada
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: fada
+      POSTGRES_DB: fada
+      POSTGRES_PASSWORD: ${FADA_DB_PASSWORD:?}
+    command: ["postgres", "-c", "shared_buffers=16MB", "-c", "max_connections=35"]
+    volumes:
+      - db:/var/lib/postgresql
+    mem_limit: 140m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fada", "-d", "fada"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  goclaw:
+    image: ${FADA_GOCLAW_IMAGE:?}
+    environment:
+      GOCLAW_HOST: 0.0.0.0
+      GOCLAW_PORT: "18790"
+      GOCLAW_CONFIG: /app/data/config.json
+      GOCLAW_GATEWAY_TOKEN: ${FADA_GATEWAY_TOKEN:?}
+      GOCLAW_ENCRYPTION_KEY: ${FADA_ENCRYPTION_KEY:?}
+      GOCLAW_POSTGRES_DSN: postgres://fada:${FADA_DB_PASSWORD:?}@postgres:5432/fada?sslmode=disable
+    ports:
+      - "127.0.0.1:14621:18790"
+    volumes:
+      - data:/app/data
+      - workspace:/app/workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 192m
+    cpus: 0.7
+    pids_limit: 100
+    init: true
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  db:
+  data:
+  workspace:

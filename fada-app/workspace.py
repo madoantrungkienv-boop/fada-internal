@@ -1,0 +1,105 @@
+from datetime import datetime, timedelta, timezone
+
+VN = timezone(timedelta(hours=7))
+ACTIVE = ('Đã giao', 'Đang làm', 'Cần sửa', 'Bị chặn')
+
+
+def deadline(value):
+    parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=VN) if parsed.tzinfo is None else parsed.astimezone(VN)
+
+
+def migrate(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS projects (
+          id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, topic INTEGER
+        );
+        INSERT OR IGNORE INTO projects (id,name) VALUES(1,'Fada');
+        CREATE TABLE IF NOT EXISTS project_managers (
+          project_id INTEGER NOT NULL, email TEXT NOT NULL, PRIMARY KEY(project_id,email)
+        );
+        CREATE TABLE IF NOT EXISTS locked_people (email TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS job_history (
+          id INTEGER PRIMARY KEY, job_id TEXT NOT NULL, actor TEXT NOT NULL,
+          event TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS native_reminder_target (
+          id INTEGER PRIMARY KEY CHECK(id=1), channel TEXT NOT NULL, chat TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS native_reminder_events (
+          name TEXT PRIMARY KEY, state TEXT NOT NULL, cron_id TEXT
+        );
+        CREATE TABLE IF NOT EXISTS account_profiles (email TEXT PRIMARY KEY, display_name TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS account_passwords (email TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS password_attempts (email TEXT NOT NULL, address TEXT NOT NULL, attempted INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS task_drafts (
+          job_id TEXT NOT NULL, email TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY(job_id,email)
+        );
+        CREATE TABLE IF NOT EXISTS personal_agents (
+          id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, instructions TEXT NOT NULL,
+          last_output TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS personal_agents_email ON personal_agents(email,updated);
+        CREATE TABLE IF NOT EXISTS personal_skills (
+          id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, instructions TEXT NOT NULL, updated INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS project_ai_grants (
+          project_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('agent','skill')),
+          item_id TEXT NOT NULL, owner_email TEXT NOT NULL,
+          PRIMARY KEY(project_id,kind,item_id)
+        );
+        CREATE TABLE IF NOT EXISTS task_ai_results (
+          job_id TEXT NOT NULL, revision INTEGER NOT NULL, mode TEXT NOT NULL, email TEXT NOT NULL,
+          agent_id TEXT NOT NULL, skill_id TEXT, output TEXT NOT NULL, tokens INTEGER, updated INTEGER NOT NULL,
+          PRIMARY KEY(job_id,revision,mode,email,agent_id)
+        );
+        CREATE TABLE IF NOT EXISTS task_ai_assignment_versions (
+          job_id TEXT NOT NULL, revision INTEGER NOT NULL, mode TEXT NOT NULL, email TEXT NOT NULL,
+          agent_id TEXT NOT NULL, assignment_version INTEGER NOT NULL,
+          PRIMARY KEY(job_id,revision,mode,email,agent_id)
+        );
+        CREATE TABLE IF NOT EXISTS publication_approvals (
+          job_id TEXT NOT NULL, revision INTEGER NOT NULL, page_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+          reviewed_by TEXT NOT NULL, approved_at INTEGER NOT NULL, PRIMARY KEY(job_id,revision)
+        );
+        CREATE TABLE IF NOT EXISTS personal_publication_channels (
+          email TEXT PRIMARY KEY, page_id TEXT NOT NULL, label TEXT NOT NULL, version TEXT NOT NULL, credential BLOB NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS login_requests (email TEXT NOT NULL, requested INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS password_resets (
+          digest TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ai_login_states (
+          state TEXT PRIMARY KEY, email TEXT NOT NULL, session TEXT NOT NULL,
+          verifier BLOB NOT NULL, expires INTEGER NOT NULL
+        );
+    """)
+    db.execute('BEGIN IMMEDIATE')
+    for table, columns in {
+        'jobs': {'project_id':'INTEGER NOT NULL DEFAULT 1', 'priority':"TEXT NOT NULL DEFAULT 'Bình thường'",
+                 'assignment_version':'INTEGER NOT NULL DEFAULT 0',
+                 'schedule_version':'INTEGER NOT NULL DEFAULT 0', 'native_task_id':'TEXT', 'native_task_code':'TEXT', 'requires_publish':'INTEGER NOT NULL DEFAULT 0'},
+        'projects': {'native_team_id':'TEXT'},
+        'ai_connections': {'provider':"TEXT NOT NULL DEFAULT 'openai'"},
+    }.items():
+        existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
+        for column, definition in columns.items():
+            if column not in existing:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+    db.commit()
+
+
+def manages(db, person, project_id):
+    return person['role'] == 'lead' or db.execute(
+        'SELECT 1 FROM project_managers WHERE email=? AND project_id=?',
+        (person['email'], project_id)).fetchone() is not None
+
+
+def can_read(db, person, job):
+    return job and (person['email'] == job['assignee'] or manages(db, person, job['project_id']))
+
+
+def record(db, job_id, email, event, note=''):
+    db.execute("INSERT INTO job_history(job_id,actor,event,note,created) VALUES(?,?,?,?,unixepoch())",
+               (job_id, email, event, note))

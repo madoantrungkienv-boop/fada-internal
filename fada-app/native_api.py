@@ -1,0 +1,136 @@
+import re
+
+import task_pipeline as pipeline
+from fada_views import date_label, display_names, due_state
+from facebook_publish import media_kind
+from integrations import load_settings, settings_path
+from native_gateway import identity
+from staff_board import TENANT
+from workspace import ACTIVE, can_read, manages
+
+STATES=('Đã giao','Đang làm','Bị chặn','Cần sửa','Chờ duyệt','Đã duyệt','Hoàn thành')
+
+
+def legacy_location(path):
+    if match:=re.fullmatch(r'/job/([a-f0-9]{32})',path):
+        return '/work/tasks/'+match[1]
+    if re.fullmatch(r'/ai/(agents|skills)(/[a-f0-9]{32})?',path):
+        return path[3:]
+    return {'/jobs/board':'/work','/jobs/projects':'/work/projects','/team':'/work/members',
+            '/report':'/work/report','/integrations':'/channels?view=company','/account':'/work/account',
+            '/ai':'/work/ai','/ai/channel':'/channels'}.get(path)
+
+
+def data(c,person,route,query,root):
+    email=person['email']
+    lead=person['role']=='lead'
+    if route=='session':
+        return dict(email=email,lead=lead,displayName=display_names(c).get(email,email),
+                    gatewayUser=identity(email),gatewayTenant=TENANT)
+    if route=='board':
+        names=display_names(c)
+        projects=[dict(row) for row in c.execute('SELECT * FROM projects ORDER BY name') if manages(c,person,row['id'])]
+        tasks=[dict(row) for row in c.execute('SELECT * FROM jobs ORDER BY due,id') if can_read(c,person,row)]
+        name_by_id=dict(c.execute('SELECT id,name FROM projects'))
+        safe=[]
+        for row in tasks:
+            safe.append(dict(id=row['id'],title=row['title'],status=row['status'],due=date_label(row['due']),
+                         timing=due_state(row),assignee=row['assignee'],owner=names.get(row['assignee'],row['assignee']),
+                         project=name_by_id.get(row['project_id'],'Dự án'),projectId=row['project_id'],publish=bool(row['requires_publish'])))
+        people=[dict(email=x['email'],name=names.get(x['email'],x['email'])) for x in c.execute(
+                "SELECT email FROM people WHERE role='admin' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email")] if projects else []
+        return dict(tasks=safe,states=STATES,projects=[dict(id=p['id'],name=p['name']) for p in projects],people=people)
+    if route.startswith('job/'):
+        job=c.execute('SELECT * FROM jobs WHERE id=?',(route.split('/')[1],)).fetchone()
+        if not can_read(c,person,job):
+            raise LookupError()
+        managed=manages(c,person,job['project_id'])
+        assigned=job['assignee']==email
+        editable=job['status'] in ACTIVE
+        project=c.execute('SELECT name FROM projects WHERE id=?',(job['project_id'],)).fetchone()
+        files=[]
+        for row in c.execute('SELECT id,name,substr(data,1,16) AS prefix FROM attachments WHERE job_id=? ORDER BY rowid',(job['id'],)):
+            try:
+                media_kind(row['prefix'])
+                media=True
+            except ValueError:
+                media=False
+            files.append(dict(id=row['id'],name=row['name'],media=media))
+        reviews=[dict(row) for row in c.execute("""SELECT actor,event,note,created FROM job_history WHERE job_id=?
+                  AND event IN ('Nhận xét','Đã duyệt','Cần sửa') AND note<>'' ORDER BY id DESC LIMIT 40""",(job['id'],))]
+        approval=pipeline.approval(c,job)
+        receipt=c.execute('SELECT status,permalink FROM facebook_receipts WHERE job_id=? AND revision=?',(job['id'],job['revision'])).fetchone()
+        draft=c.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=?',(job['id'],email)).fetchone() if assigned and editable else None
+        mode='work' if assigned and editable else 'review' if managed and job['status']=='Chờ duyệt' else 'publish' if assigned and approval and job['status']=='Đã duyệt' else None
+        ai=pipeline.latest(c,job,mode,email) if mode else None
+        channel=pipeline.personal_channel(c,root,job['assignee']) if assigned or managed else None
+        return dict(id=job['id'],title=job['title'],brief=job['brief'],status=job['status'],due=date_label(job['due']),dueValue=job['due'],
+                    timing=due_state(job),assignee=job['assignee'],project=project['name'] if project else 'Dự án',
+                    revision=job['revision'],result=job['draft'],draft=draft['content'] if draft else job['draft'] if assigned and editable else '',
+                    assigned=assigned,managed=managed,editable=editable,files=files,reviews=reviews,mode=mode,ai=ai['output'] if ai else None,
+                    requiresPublish=bool(job['requires_publish']),approval=dict(approval) if approval else None,
+                    channel=channel,receipt=dict(receipt) if receipt else None)
+    if route in ('projects','report','team','integrations') and not lead:
+        raise PermissionError()
+    if route=='projects':
+        projects=[dict(row) for row in c.execute('SELECT * FROM projects ORDER BY name')]
+        members=[dict(row) for row in c.execute("SELECT email FROM people WHERE role='admin' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email")]
+        grants=[dict(row) for row in c.execute('SELECT * FROM project_managers')]
+        resources={kind:[dict(id=row['id'],name=row['name']) for row in pipeline.available_resources(c,email,kind)]
+                   for kind in ('agent','skill')}
+        shares=[dict(row) for row in c.execute("""SELECT g.*,coalesce(a.name,s.name) AS name
+              FROM project_ai_grants g LEFT JOIN personal_agents a ON g.kind='agent' AND a.id=g.item_id
+              LEFT JOIN personal_skills s ON g.kind='skill' AND s.id=g.item_id""")]
+        return dict(projects=projects,members=members,grants=grants,resources=resources,shares=shares)
+    if route=='report':
+        names=display_names(c)
+        jobs=c.execute('SELECT * FROM jobs').fetchall()
+        result=[]
+        for row in c.execute("SELECT email FROM people WHERE role='admin' ORDER BY email"):
+            owner=row['email']
+            assigned=[j for j in jobs if j['assignee']==owner]
+            result.append(dict(email=owner,name=names.get(owner,owner),total=len(assigned),
+                review=sum(j['status']=='Chờ duyệt' for j in assigned),done=sum(j['status']=='Hoàn thành' for j in assigned),
+                approved=sum(j['status']=='Đã duyệt' for j in assigned),overdue=sum(due_state(j)=='overdue' for j in assigned)))
+        posts=[dict(row) for row in c.execute("""SELECT j.id,j.title,f.permalink FROM facebook_receipts f JOIN jobs j
+                ON j.id=f.job_id AND j.revision=f.revision WHERE f.status='published' AND f.permalink IS NOT NULL""")]
+        return dict(members=result,posts=posts)
+    if route=='team':
+        return {'members':[dict(r) for r in c.execute("""SELECT email,role,email IN(SELECT email FROM locked_people) AS locked
+                     FROM people ORDER BY role,email""")]}
+    if route=='integrations':
+        telegram=c.execute('SELECT channel,chat FROM native_reminder_target WHERE id=1').fetchone()
+        facebook=load_settings(root,'facebook') if settings_path(root,'facebook').is_file() else {}
+        return dict(telegram=dict(telegram) if telegram else {},facebook={k:facebook[k] for k in ('page_id','label','version') if k in facebook})
+    if route=='account':
+        return dict(name=display_names(c).get(email,''),email=email,
+                    hasPassword=bool(c.execute('SELECT 1 FROM account_passwords WHERE email=?',(email,)).fetchone()))
+    if route=='channel':
+        return pipeline.personal_channel(c,root,email) or {}
+    if route=='connection':
+        row=c.execute('SELECT model,notes,provider FROM ai_connections WHERE email=?',(email,)).fetchone()
+        return dict(row) if row else {}
+    if route in ('agents','skills') or re.fullmatch(r'(agents|skills)/[a-f0-9]{32}',route):
+        category,_,item_id=route.partition('/')
+        task_id=query.get('task',[''])[0]
+        mode=query.get('mode',['work'])[0]
+        task=pipeline.context(c,person,task_id,mode) if task_id else None
+        if task_id and not task:
+            raise LookupError()
+        kind='agent' if category=='agents' else 'skill'
+        items=[dict(id=row['id'],name=row['name'],shared=bool(row['shared']),
+                    instructions='' if row['shared'] else row['instructions'])
+               for row in pipeline.available_resources(c,email,kind,task)]
+        if item_id and not any(item['id']==item_id for item in items):
+            raise LookupError()
+        output=None
+        if item_id and category=='agents':
+            if task:
+                result=pipeline.latest(c,task,mode,email,item_id)
+                output=result['output'] if result else None
+            else:
+                output=c.execute('SELECT last_output FROM personal_agents WHERE id=? AND email=?',(item_id,email)).fetchone()['last_output']
+        return dict(items=items,skills=[dict(id=row['id'],name=row['name'],shared=bool(row['shared']))
+                    for row in pipeline.available_resources(c,email,'skill',task)],output=output,
+                    task=dict(id=task['id'],title=task['title'],brief=task['brief'],mode=mode) if task else None)
+    raise LookupError()

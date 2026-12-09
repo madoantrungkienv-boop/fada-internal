@@ -1,0 +1,41 @@
+:root, html.dark, html:root.dark {
+  color-scheme: dark;
+  --background: #070e1e;
+  --foreground: #ecf3ff;
+  --card: #101a2e;
+  --card-foreground: #ecf3ff;
+  --popover: #14213a;
+  --popover-foreground: #ecf3ff;
+  --secondary: #152440;
+  --secondary-foreground: #e0edff;
+  --muted: #111d33;
+  --muted-foreground: #aabbd5;
+  --accent: #192c4e;
+  --accent-foreground: #edf5ff;
+  --border: #283a58;
+  --input: #304567;
+  --ring: #568df0;
+  --primary: #639bf8;
+  --primary-foreground: #071329;
+  --sidebar: #0a1428;
+  --sidebar-foreground: #dbe9ff;
+  --sidebar-accent: #152746;
+  --sidebar-accent-foreground: #f2f7ff;
+  --sidebar-border: #253753;
+  --sidebar-primary: #639bf8;
+  --sidebar-primary-foreground: #071329;
+  --sidebar-ring: #568df0;
+}
+.fada-hidden-wordmark { display: none !important; }
+img[data-fada-brand="1"] { width: 88px; height: 27px; object-fit: contain; flex: none; filter: brightness(1.6); }
+.fada-native-nav{display:grid;gap:2px;border-bottom:1px solid #263958;padding:8px 10px}
+.fada-native-nav a{padding:4px 8px;border-radius:6px;color:#c4d9fa;font-size:12px;text-decoration:none}
+.fada-native-nav a:hover{background:#1c3358}
+html[data-fada-staff="1"] aside a[href^="/channels"],
+html[data-fada-staff="1"] aside a[href^="/nodes"],
+html[data-fada-staff="1"] aside a[href^="/builtin-tools"],
+html[data-fada-staff="1"] aside a[href^="/mcp"],
+html[data-fada-staff="1"] aside a[href^="/cron"],
+html[data-fada-staff="1"] aside a[href^="/hooks"],
+html[data-fada-staff="1"] aside a[href^="/workstations"] { display:none; }
+.fada-native-nav strong{padding:4px 8px;color:#a8c6ee;font-size:11px}
