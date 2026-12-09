@@ -57,6 +57,9 @@ try:
         assert session['companyWorkspace'] and session['gatewayTenant']==tenant
         chat=json.loads(request('/v1/fada/chat',cookie=cookie)[0])
         assert not chat['threads'] and not chat['connected']
+        assert not json.loads(request('/v1/fada/memory',cookie=cookie)[0])['items']
+        assert not json.loads(request('/v1/fada/teams',cookie=cookie)[0])['projects']
+        request('/v1/fada/vault',cookie=cookie)
     request('/goclaw/access',cookie=cookie,status=410)
     request('/v1/fada/team',cookie=cookie,status=403)
 finally:

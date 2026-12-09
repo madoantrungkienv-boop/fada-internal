@@ -11,6 +11,9 @@ password=${password%$'\r'}
 trap 'unset password' EXIT
 data="$export_root/snapshot"
 mkdir -p "$data"/{postgres,sqlite,files,opt-fada,systemd,etc-fada}
+database=$(sed -n 's/^FADA_COMPANY_DB=//p' .env)
+database=${database:-fada}
+[[ "$database" =~ ^fada(_company_[a-z0-9]+)?$ ]]
 
 goclaw_id=$(sudo -n docker compose ps -q goclaw)
 postgres_id=$(sudo -n docker compose ps -q postgres)
@@ -44,7 +47,7 @@ with closing(sqlite3.connect('file:portal.sqlite3?mode=ro', uri=True)) as source
             count = backup.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
             print(f'{table}: {count}')
 PY
-sudo -n docker compose exec -T postgres pg_dump -U fada -d fada --format=custom > "$data/postgres/goclaw.dump"
+sudo -n docker compose exec -T postgres pg_dump -U fada -d "$database" --format=custom > "$data/postgres/goclaw.dump"
 sudo -n docker compose exec -T postgres pg_dumpall -U fada --globals-only > "$data/postgres/globals.sql"
 sudo -n docker compose exec -T postgres pg_restore --list < "$data/postgres/goclaw.dump" > "$data/postgres/contents.txt"
 test -s "$data/postgres/contents.txt"
@@ -52,9 +55,15 @@ test -s "$data/postgres/contents.txt"
 sudo -n docker compose exec -T goclaw tar -C /app -cf - data workspace > "$data/files/goclaw-volumes.tar"
 tar -tf "$data/files/goclaw-volumes.tar" >/dev/null
 
-for path in .env ai-encryption.key bootstrap-roles.json; do
+for path in .env ai-encryption.key bootstrap-roles.json company-tenant-id compose.override.yaml; do
     if [[ -f "$path" ]]; then cp -p -- "$path" "$data/opt-fada/"; fi
 done
+runtime=$(sed -n 's/^FADA_COMPANY_BIN=//p' .env)
+if [[ -n "$runtime" ]]; then
+    runtime=$(realpath "$runtime")
+    [[ "$runtime" =~ ^/opt/fada/release-daily\.[A-Za-z0-9]+/goclaw-company$ ]]
+    cp -p -- "$runtime" "${runtime%/*}"/000101_fada_personal_providers.{up,down}.sql "$data/files/"
+fi
 for path in *-sealed.bin *-settings.json *.enc; do
     if [[ -f "$path" ]]; then cp -p -- "$path" "$data/opt-fada/"; fi
 done

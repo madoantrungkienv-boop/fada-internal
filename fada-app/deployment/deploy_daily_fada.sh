@@ -203,7 +203,7 @@ sudo -n docker compose up -d --no-deps --force-recreate goclaw
 curl -fsS --max-time 5 --retry 10 --retry-all-errors http://127.0.0.1:14621/health >/dev/null
 if [[ "$company_prepared" == 1 ]]; then
     test "$(sudo -n docker compose exec -T postgres psql -U fada -d "$new_database" -Atc 'SELECT version,dirty FROM schema_migrations')" = '101|f'
-    PYTHONPATH=/opt/fada python3 -B "$candidate/deployment/provision_company.py" --write-config
+    PYTHONPATH=/opt/fada python3 -B "$candidate/deployment/provision_company.py" --write-config --manager
 fi
 sudo -n systemctl start fada-portal
 curl -fsS --max-time 5 --retry 8 --retry-all-errors http://127.0.0.1:14620/health | grep -qx ok

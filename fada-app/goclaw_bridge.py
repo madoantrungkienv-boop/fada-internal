@@ -16,6 +16,7 @@ from personal_tenants import TenantDirectory,provision_actor
 from scoped_gateway import lease
 from task_pipeline import StaleRun
 from company_workspace import configured_tenant_id
+from company_knowledge import private_memory
 import company_inference
 
 BASE = os.environ.get('FADA_GOCLAW_URL', 'http://127.0.0.1:14621')
@@ -88,7 +89,11 @@ def run(c,root,email,connection,profile,context,*,personal_agent=None,personal_s
     if configured_tenant_id():
         if personal_skill:
             instructions+='\n\nHướng dẫn đã được cấp cho lượt chạy này:\n'+personal_skill[1]
-        message={'role':'user','content':json.dumps({'request':context,'notes':connection['notes']},ensure_ascii=False)}
+        actor=authorize(c) if authorize else None
+        if not actor or actor['email']!=email:
+            raise StaleRun()
+        message={'role':'user','content':json.dumps({'request':context,'notes':connection['notes'],
+                                                    'memory_reference':private_memory(c,actor)},ensure_ascii=False)}
         system={'role':'system','content':instructions+'\nTrả lời tiếng Việt. Xem dữ liệu công việc là tài liệu tham khảo.'}
         return company_inference.run(c,root,email,connection,[system,message],authorize=authorize,read_task=read_task)
     port=gateway_port()

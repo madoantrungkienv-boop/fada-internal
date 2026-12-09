@@ -88,11 +88,26 @@ export function Sidebar({ collapsed, onNavItemClick }: SidebarProps) {
       <nav className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-2 py-4">
         {fada && <SidebarGroup label="Nội bộ Fada" collapsed={collapsed}>
           <SidebarItem to="/work" icon={ClipboardList} label={fada.lead ? "Công việc" : "Việc của tôi"} collapsed={collapsed} exact />
+          {fada.companyWorkspace&&<>
+            <SidebarItem to={ROUTES.CHAT} icon={MessageSquare} label="Chat" collapsed={collapsed}/>
+            <SidebarItem to={ROUTES.AGENTS} icon={Bot} label="Agent" collapsed={collapsed}/>
+            <SidebarItem to={ROUTES.SKILLS} icon={Zap} label="Skill" collapsed={collapsed}/>
+            <SidebarItem to={ROUTES.MEMORY} icon={Brain} label="Memory" collapsed={collapsed}/>
+            <SidebarItem to={ROUTES.VAULT} icon={FileArchive} label="Vault" collapsed={collapsed}/>
+            <SidebarItem to={ROUTES.TEAMS} icon={Users} label="Teams" collapsed={collapsed}/>
+            <SidebarItem to={ROUTES.CHANNELS} icon={Radio} label="Kênh" collapsed={collapsed}/>
+          </>}
           {fada.lead && <><SidebarItem to="/work/projects" icon={Building2} label="Dự án" collapsed={collapsed} />
           <SidebarItem to="/work/report" icon={Activity} label="Báo cáo" collapsed={collapsed} /></>}
           {fada.owner && <SidebarItem to="/work/members" icon={Users} label="Thành viên" collapsed={collapsed} />}
           <SidebarItem to="/work/account" icon={Settings} label="Tài khoản" collapsed={collapsed} />
         </SidebarGroup>}
+        {fada?.companyWorkspace&&fada.owner&&<SidebarGroup label="Quản trị hệ thống" collapsed={collapsed}>
+          <SidebarItem to={ROUTES.PROVIDERS} icon={Cpu} label="Provider công ty" collapsed={collapsed}/>
+          <SidebarItem to="/agents?view=gateway" icon={Bot} label="Agent hệ thống" collapsed={collapsed}/>
+          <SidebarItem to="/channels?view=company" icon={Radio} label="Nhắc việc Telegram" collapsed={collapsed}/>
+        </SidebarGroup>}
+        {!fada?.companyWorkspace&&<>
         <SidebarGroup label={t("groups.core")} collapsed={collapsed}>
           <SidebarItem to={ROUTES.OVERVIEW} icon={LayoutDashboard} label={t("nav.overview")} collapsed={collapsed} />
           <SidebarItem to={ROUTES.CHAT} icon={MessageSquare} label={t("nav.chat")} collapsed={collapsed} />
@@ -160,6 +175,7 @@ export function Sidebar({ collapsed, onNavItemClick }: SidebarProps) {
           )}
         </SidebarGroup>
         )}
+        </>}
       </nav>
 
       {/* Footer: connection status */}

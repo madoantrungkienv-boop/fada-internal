@@ -25,6 +25,10 @@ Portal SQLite đang ghi trạng thái nghiệp vụ. `native_tasks.py` tạo li�
 | Tệp và lịch sử | `attachments`, `job_history`, `job_checklist` | Cần bảo toàn dữ liệu tệp, ID tải xuống và kiểm tra quyền theo task. Đối chiếu các bản ghi `team_task_events` và `team_task_attachments` theo nội dung và quyền trước khi dùng làm đích. |
 | Xuất bản và nhắc việc | `publication_approvals`, `facebook_receipts`, `personal_publication_channels`, `native_reminder_target`, `native_reminder_events` | Cần chuyển nguyên vẹn biên nhận, chống gửi lại cùng revision và phạm vi nhóm Telegram. Giữ token Facebook cá nhân trong kho mã hóa hiện tại. |
 
-Chỉ chuyển nguồn ghi sau khi tác vụ import chạy lại an toàn, đối chiếu dữ liệu và quyền thành công, và mọi đường ghi từ Portal, UI Teams, agent tools và worker đều đi qua cùng một API nghiệp vụ. Trong giai đoạn chuyển tiếp, các trang task và link cũ vẫn mở dữ liệu Portal. Bản ghi liên kết phía GoClaw dùng để điều hướng.
+Chỉ chuyển nguồn ghi sau khi tác vụ import chạy lại an toàn, đối chiếu dữ liệu và quyền thành công, và mọi đường ghi từ Portal, UI Teams, agent tools và worker đều đi qua cùng một API nghiệp vụ. Trong giai đoạn chuyển tiếp, các trang task, Teams và link cũ vẫn mở dữ liệu Portal. Bản ghi liên kết phía GoClaw dùng để điều hướng.
 
-Chat, Memory và Vault cần kiểm tra ACL theo đối tượng trước khi hiển thị cho Member. Không mở proxy native tenant-wide chỉ vì người dùng đã qua đăng nhập Fada. Phạm vi cá nhân và phạm vi dự án phải được suy ra từ người dùng và ACL ở máy chủ, kể cả khi truy cập qua công cụ agent.
+Workspace dùng chung phiên Portal cho Công việc, Chat, Agent, Skill, Memory, Vault và Teams. Chat và Memory thuộc riêng tài khoản. Vault hỗ trợ tài liệu văn bản cá nhân, công ty hoặc dự án. Quyền xem dự án được suy ra từ quyền quản lý hoặc task được giao. Memory cá nhân chỉ được đính vào lượt chạy của chủ tài khoản. Công cụ đọc task kiểm tra lại quyền và phiên bản tại Portal. Các phép tìm kiếm Vault/Memory bản này dùng nội dung văn bản, lập chỉ mục embedding của GoClaw nằm ngoài luồng Fada hiện tại.
+
+## Phát hành
+
+Script phát hành khóa ghi Portal và dừng riêng Gateway Fada trước khi chụp PostgreSQL cuối. Sau đó dùng database bản sao, mount binary Gateway và hai file SQL migration 101, xác nhận migration sạch rồi mới chuyển vhost. Giữ database cũ, bản sao SQLite, tệp cấu hình và checksum. Nếu phải quay lại sau khi mở ghi, giữ Gateway và PostgreSQL mới để binary cũ không đọc provider cá nhân và để đối chiếu các thay đổi mới.

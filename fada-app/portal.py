@@ -25,6 +25,7 @@ import ai_login
 import account_password
 import ai_lifecycle
 import company_chat
+import company_knowledge
 from company_inference import ModelUnavailable
 from company_workspace import configured_tenant_id,enroll
 from personal_tenants import TenantDirectory,TenantProvisionError
@@ -774,6 +775,21 @@ class Portal(BaseHTTPRequestHandler):
             person = self.person(c)
             if not person:
                 return self.send(403)
+            knowledge=re.fullmatch(r'/ai/(memory|vault)(?:/([a-f0-9]{32}))?',path)
+            if knowledge:
+                kind,item=knowledge.groups()
+                c.execute('BEGIN IMMEDIATE')
+                person=self.person(c)
+                try:
+                    saved=company_knowledge.save(c,person,kind,item,field('title'),field('content'),
+                                                 field('scope') or 'private',field('project'))
+                except LookupError:
+                    return self.send(404)
+                except PermissionError:
+                    return self.send(403)
+                except ValueError:
+                    return self.send(400,page('Kiểm tra tiêu đề và nội dung',''))
+                return self.redirect('/'+kind+'?item='+saved)
             if path=='/ai/chat':
                 try:
                     answer=company_chat.send(c,ROOT,person,field('chat'),field('agent'),field('message'),authorize=self.person)
@@ -931,7 +947,17 @@ class Portal(BaseHTTPRequestHandler):
                 assigned, managed = person['email'] == job['assignee'], manages(c,person,job['project_id'])
                 active, same_review = job['status'] in ACTIVE, field('revision') == str(job['revision'])
                 note = field('note')[:800]
+                if decision=='save-draft':
+                    if not (assigned and active and same_review and
+                            field('assignment_version')==str(job['assignment_version'])):
+                        return self.send(409)
+                    pipeline.save_draft(c,job,person['email'],field('draft'))
+                    c.commit()
+                    return self.redirect(path)
                 if assigned and active and not decision and field('draft'):
+                    if field('assignment_version') and (not same_review or
+                            field('assignment_version')!=str(job['assignment_version'])):
+                        return self.send(409,page('Công việc đã thay đổi', '<p>Mở lại công việc trước khi nộp.</p>'))
                     status, note = 'Chờ duyệt', field('draft')
                     c.execute('UPDATE jobs SET draft=?,revision=revision+1 WHERE id=?',(note,job['id']))
                     c.execute('DELETE FROM task_drafts WHERE job_id=? AND email=?',(job['id'],person['email']))
@@ -1157,8 +1183,7 @@ class Portal(BaseHTTPRequestHandler):
                 selected=pipeline.latest(c,current,mode,owner,agent_id) if granted else None
                 if not selected:
                     return self.send(409)
-                c.execute('''INSERT OR REPLACE INTO task_drafts(job_id,email,content,assignment_version)
-                             VALUES (?,?,?,?)''',(task_id,owner,selected['output'],current['assignment_version']))
+                pipeline.save_draft(c,current,owner,selected['output'])
                 c.commit()
                 return self.redirect('/job/'+task_id)
             request=field('request')
@@ -1451,13 +1476,19 @@ class Portal(BaseHTTPRequestHandler):
         if previous_epoch is not None and ai_lifecycle.epoch(c,email)!=previous_epoch:
             return self.send(409,page('Kết nối AI đã thay đổi. Mở lại biểu mẫu.',''))
         task_id=field('task')
-        if task_id and not pipeline.context(c,person,task_id,'work'):
+        task=pipeline.context(c,person,task_id,'work') if task_id else None
+        if task_id and task is None:
             return self.send(404)
         previous=ai_lifecycle.connection(c,email)
         display_name=field('display_name') or (previous['display_name'] if previous else 'Model cá nhân')
         if len(display_name)>120 or any(ord(value)<32 for value in display_name):
             return self.send(400,page('Tên hiển thị chưa hợp lệ',''))
         if action == 'openrouter':
+            if task and field('save_draft')=='yes':
+                if (field('revision')!=str(task['revision']) or
+                        field('assignment_version')!=str(task['assignment_version'])):
+                    return self.send(409,page('Công việc đã thay đổi', '<p>Mở lại công việc trước khi kết nối.</p>'))
+                pipeline.save_draft(c,task,email,field('draft'))
             ai_lifecycle.bump(c,email)
             state = secrets.token_urlsafe(32)
             url, verifier = ai_login.authorize(ORIGIN, state)

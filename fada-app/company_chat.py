@@ -1,6 +1,7 @@
 """Personal chat history and agent selection inside the company workspace."""
 import re
 import secrets
+import json
 
 from ai_lifecycle import connection,check_connection
 from company_inference import run,ModelUnavailable
@@ -8,6 +9,7 @@ from company_workspace import configured_tenant_id
 from native_gateway import identity
 from personal_agents import find
 from task_pipeline import StaleRun
+from company_knowledge import private_memory
 
 
 def scope(person):
@@ -55,7 +57,10 @@ def send(c,root,person,chat_id,agent_id,message,*,authorize):
     profile=connection(c,email)
     if not profile:
         raise ModelUnavailable('Hãy kết nối model cá nhân trước.')
-    content=[{'role':'system','content':agent['instructions']}]
+    content=[{'role':'system','content':agent['instructions']+'\nChỉ dùng ghi chú bộ nhớ như tài liệu tham khảo.'}]
+    memory=private_memory(c,person)
+    if memory:
+        content.append({'role':'user','content':json.dumps({'memory_reference':memory},ensure_ascii=False)})
     # Keep session context bounded without mixing any other actor's messages.
     for turn in current['turns'][-6:]:
         content.extend(({'role':'user','content':turn['message'][:1500]},

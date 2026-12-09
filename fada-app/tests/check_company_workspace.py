@@ -12,10 +12,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from cryptography.fernet import Fernet
 import portal
 import company_chat
+import company_knowledge as knowledge
 from company_workspace import PERSONAL,company_lease,enroll,revoke_generation
 from native_gateway import access,http,identity
 from personal_agents import create
 from personal_tenants import TenantDirectory
+from install_manager import install
 
 stage=Path(sys.argv[1]).resolve()
 assert stage.parent==Path('/opt/fada') and stage.name.startswith('native-staging.')
@@ -99,3 +101,36 @@ with TemporaryDirectory() as path:
             reply=company_chat.send(c,root,who(member)(c),'a'*32,'','hello',authorize=who(member))
         assert reply['id']=='a'*32 and company_chat.load(c,who(member)(c),'a'*32)['turns'][-1]['answer']=='fixture reply'
         print('PASS Portal HTTP/WS actor metadata and private chat history scope')
+        with c:
+            c.execute('INSERT INTO project_managers VALUES (?,?)',(1,lead))
+            c.execute('''INSERT INTO jobs(id,title,brief,assignee,due,status,project_id)
+                         VALUES (?,'Scoped task','Brief',?,'2030-01-01T09:00','Đã giao',1)''',('b'*32,member))
+        private=knowledge.save(c,who(member)(c),'memory',None,'Private note','Member only','private','')
+        shared=knowledge.save(c,who(lead)(c),'vault',None,'Project note','Project only','project','1')
+        common=knowledge.save(c,who(owner)(c),'vault',None,'Fada note','Everyone','company','')
+        assert knowledge.collection(c,who(member)(c),'memory',item=private)['items'][0]['content']=='Member only'
+        assert knowledge.collection(c,who(member)(c),'vault',item=shared)['items'][0]['content']=='Project only'
+        assert knowledge.collection(c,who(peer)(c),'vault',item=common)['items'][0]['content']=='Everyone'
+        for actor,kind,item in ((owner,'memory',private),(peer,'memory',private),(peer,'vault',shared)):
+            try:
+                knowledge.collection(c,who(actor)(c),kind,item=item)
+            except LookupError:
+                pass
+            else:
+                raise AssertionError('Knowledge escaped configured scope')
+        try:
+            knowledge.save(c,who(member)(c),'vault',shared,'Modified','Unauthorized','project','1')
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError('Member edited managed project knowledge')
+        team=portal.staff_board.project_uid({'id':1})
+        assert len(portal.native_api.data(c,who(member)(c),'teams/'+team,{},root)['tasks'])==1
+        try:
+            portal.native_api.data(c,who(peer)(c),'teams/'+team,{},root)
+        except LookupError:
+            pass
+        else:
+            raise AssertionError('Team tasks escaped project scope')
+        install(root,port,tenant)
+        print('PASS private Memory, company/project Vault, Teams visibility, company reminder agent and skill')

@@ -3,12 +3,13 @@ import re
 from access_policy import is_manager,is_owner
 import task_pipeline as pipeline
 import company_chat
+import company_knowledge
 from company_workspace import configured_tenant_id
 from fada_views import date_label, display_names, due_state
 from facebook_publish import media_kind
 from integrations import load_settings, settings_path
 from native_gateway import identity
-from staff_board import TENANT
+from staff_board import TENANT,project_uid
 from workspace import ACTIVE, can_read, manages
 
 STATES=('Đã giao','Đang làm','Bị chặn','Cần sửa','Chờ duyệt','Đã duyệt','Hoàn thành')
@@ -39,6 +40,22 @@ def data(c,person,route,query,root):
                     companyWorkspace=configured_tenant_id() is not None)
     if route=='chat' or re.fullmatch(r'chat/[a-f0-9]{32}',route):
         return company_chat.load(c,person,route.partition('/')[2])
+    if re.fullmatch(r'(memory|vault)(/[a-f0-9]{32})?',route):
+        kind,_,item=route.partition('/')
+        return company_knowledge.collection(c,person,kind,item=item,search=query.get('q',[''])[0][:100])
+    if route=='teams' or re.fullmatch(r'teams/[a-f0-9-]{36}',route):
+        company_knowledge.tenant_actor(person)
+        team=route.partition('/')[2]
+        projects=company_knowledge.projects(c,person)
+        if team:
+            selected=next((p for p in projects if team in (project_uid(p),p['native_team_id'])),None)
+            if selected is None:
+                raise LookupError()
+            tasks=[dict(id=row['id'],title=row['title'],status=row['status'],due=date_label(row['due']))
+                   for row in c.execute('SELECT * FROM jobs WHERE project_id=? ORDER BY due,id',(selected['id'],))
+                   if can_read(c,person,row)]
+            return {'project':selected['name'],'tasks':tasks}
+        return {'projects':[dict(id=project_uid(p),name=p['name']) for p in projects]}
     if route=='board':
         names=display_names(c)
         projects=[dict(row) for row in c.execute('SELECT * FROM projects ORDER BY name') if manages(c,person,row['id'])]
@@ -85,7 +102,7 @@ def data(c,person,route,query,root):
         channel=pipeline.personal_channel(c,root,job['assignee']) if assigned or managed else None
         return dict(id=job['id'],title=job['title'],brief=job['brief'],status=job['status'],due=date_label(job['due']),dueValue=job['due'],
                     timing=due_state(job),assignee=job['assignee'],project=project['name'] if project else 'Dự án',
-                    revision=job['revision'],result=job['draft'],draft=draft,
+                    revision=job['revision'],assignmentVersion=job['assignment_version'],result=job['draft'],draft=draft,
                     assigned=assigned,managed=managed,editable=editable,files=files,reviews=reviews,mode=mode,
                     tools=tools,ai=ai['output'] if ai else None,
                     requiresPublish=bool(job['requires_publish']),approval=dict(approval) if approval else None,
