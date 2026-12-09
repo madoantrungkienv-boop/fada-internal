@@ -49,4 +49,12 @@ Workspace dùng chung phiên Portal cho Công việc, Chat, Agent, Skill, Memory
 
 ## Phát hành
 
+### Agent và Skill GoClaw trong công việc
+
+`FADA_NATIVE_WORK=1` bật danh mục tài nguyên GoClaw và đường chạy từ chi tiết task. GoClaw lưu agent, tệp hướng dẫn và phiên bản skill trong kho native. Lead có thể chia sẻ tài nguyên mình sở hữu cho dự án. Portal kiểm tra quyền trên task, phạm vi dự án, phiên bản và người phụ trách. Gateway kiểm tra lại quyền tài nguyên, capability và credential cá nhân. Kết quả vào bản nháp nếu ô nháp đang trống. Khi Member nộp, Lead thấy bản nộp trong Báo cáo và có thể chạy rà soát trên cùng task.
+
+Lượt chạy trong task nạp chỉ dẫn từ Agent và nội dung `SKILL.md` có quyền sử dụng. Lượt này có workspace tạm và bộ công cụ rỗng, phù hợp với công việc dùng chỉ dẫn văn bản. Các skill cần chạy lệnh, đọc thêm tệp trong gói hoặc gọi dịch vụ ngoài cần luồng thực thi có sandbox. Việc nộp, duyệt và xuất bản tiếp tục dựa vào quyết định của người dùng.
+
+`deploy_native_work.sh` giữ nguồn ghi PostgreSQL, sao lưu dữ liệu và chỉ thay thành phần Fada. Script dừng nếu phát hiện Agent hoặc Skill riêng trong bảng Portal liên quan cần chuyển tiếp. Bản staging dùng PostgreSQL và Gateway GoClaw thật, mô phỏng phản hồi model để kiểm tra prompt và đầu ra. Không gọi API model trả phí trong các ca nghiệm thu tự động.
+
 Script phát hành khóa ghi Portal và dừng riêng Gateway Fada trước khi chụp PostgreSQL cuối. Sau đó dùng database bản sao, mount binary Gateway và hai file SQL migration 101, xác nhận migration sạch rồi mới chuyển vhost. Giữ database cũ, bản sao SQLite, tệp cấu hình và checksum. Nếu phải quay lại sau khi mở ghi, giữ Gateway và PostgreSQL mới để binary cũ không đọc provider cá nhân và để đối chiếu các thay đổi mới.

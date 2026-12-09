@@ -39,13 +39,29 @@ func (t fadaRunTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // consults the company registry or the agent's model fallback. The caller must
 // use authenticated actor context and validate the task again before storing output.
 func RunFadaPersonalChat(ctx context.Context, credentials FadaCredentialStore, authorize func(context.Context) bool, id uuid.UUID, generation int64, model string, messages []providers.Message, tools []providers.ToolDefinition) (*providers.ChatResponse, error) {
-	if credentials == nil || authorize == nil || !authorize(ctx) || id == uuid.Nil || generation <= 0 || len(model) > 128 ||
-		!fadaPersonalModel.MatchString(model) || len(messages) == 0 {
+	if len(messages) == 0 {
 		return nil, ErrFadaPersonalUnavailable
+	}
+	provider, recheck, err := NewFadaPersonalProvider(ctx, credentials, authorize, id, generation, model, true)
+	if err != nil {
+		return nil, err
+	}
+	response, err := provider.Chat(ctx, providers.ChatRequest{Model: model, Messages: messages, Tools: tools})
+	if err != nil || response == nil || recheck(ctx) != nil {
+		return nil, ErrFadaPersonalUnavailable
+	}
+	return response, nil
+}
+
+// NewFadaPersonalProvider returns an uncached credential bound to the authenticated actor.
+// A task loop checks the live grant and credential before each HTTP call.
+func NewFadaPersonalProvider(ctx context.Context, credentials FadaCredentialStore, authorize func(context.Context) bool, id uuid.UUID, generation int64, model string, singleRequest bool) (providers.Provider, func(context.Context) error, error) {
+	if credentials == nil || authorize == nil || !authorize(ctx) || id == uuid.Nil || generation <= 0 || len(model) > 128 || !fadaPersonalModel.MatchString(model) {
+		return nil, nil, ErrFadaPersonalUnavailable
 	}
 	base, key, err := credentials.LoadFadaPersonalCredential(ctx, id, generation)
 	if err != nil || key == "" || (base != "https://api.openai.com/v1" && base != "https://openrouter.ai/api/v1") {
-		return nil, ErrFadaPersonalUnavailable
+		return nil, nil, ErrFadaPersonalUnavailable
 	}
 	recheck := func(ctx context.Context) error {
 		if !authorize(ctx) {
@@ -62,13 +78,12 @@ func RunFadaPersonalChat(ctx context.Context, credentials FadaCredentialStore, a
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	client.Transport = fadaRunTransport{recheck: recheck, next: transport, sent: &atomic.Bool{}}
+	guarded := fadaRunTransport{recheck: recheck, next: transport}
+	if singleRequest {
+		guarded.sent = &atomic.Bool{}
+	}
+	client.Transport = guarded
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	provider := providers.NewOpenAIProvider("fada-personal", key, base, model).WithHTTPClient(client)
-	response, err := provider.Chat(ctx, providers.ChatRequest{Model: model, Messages: messages, Tools: tools})
-	if err != nil || response == nil || recheck(ctx) != nil {
-		// Upstream errors can include headers, account details, or echoed content.
-		return nil, ErrFadaPersonalUnavailable
-	}
-	return response, nil
+	return provider, recheck, nil
 }

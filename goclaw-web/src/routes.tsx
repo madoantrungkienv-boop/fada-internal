@@ -1,5 +1,5 @@
 import { FadaLayout, useFadaSession } from "@/pages/fada/session";
-import { FadaPage } from "@/pages/fada/workspace";
+import { FadaPage, GoClawWorkResources } from "@/pages/fada/workspace";
 import { Suspense, type ReactNode } from "react";
 import { Routes, Route, Navigate, Link, useLocation, useParams } from "react-router";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -144,6 +144,10 @@ function WorkToolRoute({section}:{section:"agents"|"skills"|"channels"}) {
   const company=section==="channels"&&query.get("view")==="company";
   const native=section==="agents"?<AgentsPage/>:section==="skills"?<SkillsPage/>:<RequireAdmin><ChannelsPage/></RequireAdmin>;
   if(!session)return <RequireAuth><RequireSetup><AppLayout>{native}</AppLayout></RequireSetup></RequireAuth>;
+  if(session.nativeWork&&section!=="channels") {
+    const content=session.owner?native:<GoClawWorkResources category={section}/>;
+    return <AppLayout>{content}</AppLayout>;
+  }
   const workLabel=section==="channels"?"Facebook Page của tôi":section==="agents"?"Agent dùng cho công việc":"Skill dùng cho công việc";
   if((gateway||company)&&!session.owner)return <Navigate to={base} replace/>;
   return <AppLayout>

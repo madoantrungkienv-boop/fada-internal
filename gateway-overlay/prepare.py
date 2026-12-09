@@ -17,6 +17,8 @@ FILES = (
     'internal/providerresolve/fada_personal_test.go',
     'internal/http/fada_personal.go',
     'internal/http/fada_personal_test.go',
+    'internal/http/fada_work.go',
+    'internal/http/fada_work_test.go',
 )
 
 
@@ -42,6 +44,28 @@ def isolate_work_tasks(gateway):
         path.write_text(code,encoding='utf8')
 
 
+def wire_fada_work(gateway):
+    cmd = gateway/'cmd/gateway.go'
+    upload = gateway/'internal/http/skills_upload.go'
+    edits = (
+        (cmd, 'server.SetFadaPersonalHandler(httpapi.NewFadaPersonalHandler(owned, pgStores.APIKeys))',
+         'handler := httpapi.NewFadaPersonalHandler(owned, pgStores.APIKeys)\n'
+         '\t\t\thandler.ConfigureWork(pgStores.Agents, pgStores.Skills, pgStores.Sessions, skillsH)\n'
+         '\t\t\tserver.SetFadaPersonalHandler(handler)'),
+        (upload, '\tskill := store.SkillCreateParams{',
+         '\tvisibility := "internal"\n'
+         '\tif private, _ := r.Context().Value(fadaPrivateSkillKey{}).(bool); private {\n'
+         '\t\tvisibility = "private"\n\t}\n'
+         '\tskill := store.SkillCreateParams{'),
+        (upload, 'Visibility:  "internal",', 'Visibility:  visibility,'),
+    )
+    for path, original, replacement in edits:
+        code = path.read_text(encoding='utf8')
+        if code.count(original) != 1:
+            raise SystemExit(f'Unexpected GoClaw source in {path.name}')
+        path.write_text(code.replace(original,replacement),encoding='utf8')
+
+
 def prepare(archive, destination):
     with archive.open('rb') as source:
         if file_digest(source,'sha256').hexdigest() != SOURCE_DIGEST:
@@ -54,6 +78,7 @@ def prepare(archive, destination):
     subprocess.run(['git','apply','--check',str(patch)],cwd=gateway,check=True)
     subprocess.run(['git','apply',str(patch)],cwd=gateway,check=True)
     isolate_work_tasks(gateway)
+    wire_fada_work(gateway)
     for path in FILES:
         target=gateway/path
         with target.open('xb') as out:

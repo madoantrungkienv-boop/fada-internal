@@ -4,6 +4,7 @@ from access_policy import is_manager,is_owner
 import task_pipeline as pipeline
 import company_chat
 import company_knowledge
+import goclaw_work
 from company_workspace import configured_tenant_id
 from fada_views import date_label, display_names, due_state
 from facebook_publish import media_kind
@@ -30,16 +31,23 @@ def legacy_location(path):
             '/ai':'/work/ai','/ai/channel':'/channels'}.get(path)
 
 
-def data(c,person,route,query,root):
+def data(c,person,route,query,root,authorize=None):
     email=person['email']
     lead=is_manager(person)
     owner=is_owner(person)
     if route=='session':
         return dict(email=email,lead=lead,owner=owner,role=person['role'],displayName=display_names(c).get(email,email),
                     gatewayUser=identity(email),gatewayTenant=configured_tenant_id() or TENANT,
-                    companyWorkspace=configured_tenant_id() is not None)
+                    companyWorkspace=configured_tenant_id() is not None,nativeWork=goclaw_work.enabled())
+    if route in ('work/agents','work/skills') and authorize:
+        task_id=query.get('task',[''])[0]
+        task=pipeline.context(c,person,task_id,query.get('mode',['work'])[0]) if task_id else None
+        if task_id and not task:
+            raise LookupError()
+        return goclaw_work.catalogue(c,root,person,authorize,route.split('/')[1],agent=query.get('agent',[''])[0],
+                                     resource=query.get('resource',[''])[0],task=task)
     if route=='chat' or re.fullmatch(r'chat/[a-f0-9]{32}',route):
-        return company_chat.load(c,person,route.partition('/')[2])
+        return company_chat.load(c,person,route.partition('/')[2],root=root,authorize=authorize)
     if re.fullmatch(r'(memory|vault)(/[a-f0-9]{32})?',route):
         kind,_,item=route.partition('/')
         return company_knowledge.collection(c,person,kind,item=item,search=query.get('q',[''])[0][:100])
@@ -95,10 +103,12 @@ def data(c,person,route,query,root):
         mode='work' if assigned and editable else 'review' if managed and job['status']=='Chờ duyệt' else 'publish' if assigned and approval and job['status']=='Đã duyệt' else None
         ai=pipeline.latest(c,job,mode,email) if mode else None
         tools=None
-        if mode=='work':
+        if mode=='work' or (mode in ('review','publish') and goclaw_work.enabled()):
             connection=c.execute('SELECT provider FROM ai_connections WHERE email=?',(email,)).fetchone()
-            tools=dict(agents=choices(c,email,'agent',job),skills=choices(c,email,'skill',job),
-                       connected=connection is not None)
+            native=goclaw_work.enabled()
+            tools=dict(agents=[] if native else choices(c,email,'agent',job),
+                       skills=[] if native else choices(c,email,'skill',job),
+                       connected=connection is not None,native=native)
         channel=pipeline.personal_channel(c,root,job['assignee']) if assigned or managed else None
         return dict(id=job['id'],title=job['title'],brief=job['brief'],status=job['status'],due=date_label(job['due']),dueValue=job['due'],
                     timing=due_state(job),assignee=job['assignee'],project=project['name'] if project else 'Dự án',
@@ -115,14 +125,22 @@ def data(c,person,route,query,root):
         grants=[dict(row) for row in c.execute('SELECT * FROM project_managers')] if owner else []
         resources={kind:[dict(id=row['id'],name=row['name']) for row in pipeline.available_resources(c,email,kind)]
                    for kind in ('agent','skill')}
+        if goclaw_work.enabled() and authorize:
+            resources={kind:[item for item in goclaw_work.catalogue(c,root,person,authorize,kind+'s')['items'] if item.get('owned')]
+                       for kind in ('agent','skill')}
         shares=[dict(row) for row in c.execute("""SELECT g.*,coalesce(a.name,s.name) AS name
               FROM project_ai_grants g LEFT JOIN personal_agents a ON g.kind='agent' AND a.id=g.item_id
               LEFT JOIN personal_skills s ON g.kind='skill' AND s.id=g.item_id""")
                 if manages(c,person,row['project_id']) and (owner or row['owner_email']==email)]
+        resource_names={item['id']:item['name'] for entries in resources.values() for item in entries}
+        for share in shares:
+            share['name']=share['name'] or resource_names.get(share['item_id']) or share['item_id']
         return dict(projects=projects,members=members,grants=grants,resources=resources,shares=shares)
     if route=='report':
         names=display_names(c)
         jobs=[job for job in c.execute('SELECT * FROM jobs') if manages(c,person,job['project_id'])]
+        pending=[dict(id=job['id'],title=job['title'],revision=job['revision'],assignee=names.get(job['assignee'],job['assignee']))
+                 for job in sorted(jobs,key=lambda row:(row['due'],row['id'])) if job['status']=='Chờ duyệt']
         result=[]
         for row in c.execute("SELECT email FROM people WHERE role='member' ORDER BY email"):
             member=row['email']
@@ -136,7 +154,7 @@ def data(c,person,route,query,root):
                 ON j.id=f.job_id AND j.revision=f.revision WHERE f.status='published' AND f.permalink IS NOT NULL""")]
         allowed_ids={j['id'] for j in jobs}
         posts=[post for post in posts if post['id'] in allowed_ids]
-        return dict(members=result,posts=posts)
+        return dict(members=result,posts=posts,pending=pending)
     if route=='team':
         return {'members':[dict(r) for r in c.execute("""SELECT email,role,email IN(SELECT email FROM locked_people) AS locked
                      FROM people ORDER BY role,email""")]}

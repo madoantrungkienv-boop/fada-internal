@@ -18,7 +18,7 @@ type JobData = Omit<Work,"owner"|"projectId"|"publish"> & {
   brief:string;dueValue:string;editable:boolean;assigned:boolean;managed:boolean;revision:number;assignmentVersion:number;
   result:string;draft:string;files:{id:string;name:string;media:boolean}[];
   reviews:{actor:string;event:string;note:string}[];mode?:string;ai?:string;
-  tools?:{connected:boolean;agents:Pick<Item,"id"|"name"|"shared">[];skills:Pick<Item,"id"|"name"|"shared">[]};
+  tools?:{connected:boolean;native?:boolean;agents:Pick<Item,"id"|"name"|"shared">[];skills:Pick<Item,"id"|"name"|"shared">[]};
   requiresPublish:boolean;channel?:Channel;approval?:{page_id:string;asset_id:string};receipt?:{permalink?:string;status:string};
 };
 type AgentData = {items:Item[];skills:Item[];output?:string;task?:{id:string;title:string;brief:string;mode:string}};
@@ -133,9 +133,13 @@ function Members() {
 
 function Report() {
   type Row={email:string;name:string;total:number;review:number;done:number;approved:number;overdue:number};
-  const {data,error}=useFadaData<{members:Row[];posts:{id:string;title:string;permalink:string}[]}>("report");
+  const {data,error}=useFadaData<{members:Row[];posts:{id:string;title:string;permalink:string}[];pending?:{id:string;title:string;revision:number;assignee:string}[]}>("report");
   if(!data)return <Waiting error={error}/>;
   return <Shell title="Báo cáo tiến độ">
+    <Panel title="Bản nộp chờ duyệt">{data.pending?.length?data.pending.map(task=><div key={task.id} className="space-y-1">
+      <Go to={"/work/tasks/"+task.id}>{task.title}</Go>
+      <p className="text-sm text-muted-foreground">{task.assignee} · Bản {task.revision}</p>
+    </div>):<p className="text-sm text-muted-foreground">Chưa có bản nộp chờ duyệt.</p>}</Panel>
     <Panel title="Tiến độ theo thành viên"><div className="overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr>{["Thành viên","Tổng","Chờ duyệt","Đã duyệt","Hoàn thành","Quá hạn"].map(label=><th className="px-2 py-2" key={label}>{label}</th>)}</tr></thead>
       <tbody>{data.members.map(m=><tr className="border-t" key={m.email}>
@@ -480,6 +484,82 @@ function TaskAgent({id,tools,action,draftBeforeOAuth}:{id:string;tools:NonNullab
   </Form>;
 }
 
+type WorkResource = Pick<Item,"id"|"name"|"shared"> & {editable?:boolean;instructions?:string};
+type WorkCatalog = {items: WorkResource[]};
+
+function EditWorkResource({category,resource,reload}:{category:"agents"|"skills";resource:string;reload:()=>void}) {
+  const {data,error}=useFadaData<WorkResource>("work/"+category+"?resource="+encodeURIComponent(resource),false);
+  const action=useAction(reload);
+  if(!data)return <Waiting error={error}/>;
+  return <>
+    <Form path={"/ai/work/"+category} action={action}>
+      <input type="hidden" name="resource" value={resource}/>
+      <Field label="Tên"><Input name="name" defaultValue={data.name} maxLength={80} required/></Field>
+      <Field label="Chỉ dẫn"><Textarea name="instructions" defaultValue={data.instructions} maxLength={12000} required/></Field>
+      <Button disabled={action.busy}>Lưu thay đổi</Button>
+    </Form>
+    <Status action={action}/>
+  </>;
+}
+
+function CreateWorkResource({category,action}:{category:"agents"|"skills";action:FormAction}) {
+  const label=category==="agents"?"Agent":"Skill";
+  return <details className="rounded-md border p-3">
+    <summary className="cursor-pointer font-medium">Tạo {label} GoClaw</summary>
+    <div className="pt-3"><Form path={"/ai/work/"+category} action={action}>
+      <Field label={"Tên "+label}><Input name="name" maxLength={80} required/></Field>
+      <Field label={"Chỉ dẫn "+label}><Textarea name="instructions" maxLength={12000} required/></Field>
+      <Button disabled={action.busy}>Lưu {label}</Button>
+    </Form></div>
+    <Status action={action}/>
+  </details>;
+}
+
+export function GoClawWorkResources({category}:{category:"agents"|"skills"}) {
+  const {data,error,reload}=useFadaData<WorkCatalog>("work/"+category,false);
+  const [editing,setEditing]=useState("");
+  const action=useAction(reload);
+  const title=category==="agents"?"Agent":"Skill";
+  return <Shell title={title}>
+    <CreateWorkResource category={category} action={action}/>
+    {data?<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {data.items.map(item=><Panel key={item.id} title={item.name}>
+        {item.shared&&<span className="text-sm text-muted-foreground">Được chia sẻ</span>}
+        {item.editable&&<Button type="button" variant="outline" onClick={()=>setEditing(editing===item.id?"":item.id)}>
+          {editing===item.id?"Đóng":"Chỉnh sửa"}
+        </Button>}
+        {editing===item.id&&<EditWorkResource category={category} resource={item.id} reload={reload}/>}
+      </Panel>)}
+    </div>:<Waiting error={error}/>}
+  </Shell>;
+}
+
+function NativeTaskAgent({id,mode,action}:{id:string;mode:"work"|"review"|"publish";action:FormAction}) {
+  const [chosen,setChosen]=useState("");
+  const scope="?task="+encodeURIComponent(id)+"&mode="+mode;
+  const agents=useFadaData<WorkCatalog>("work/agents"+scope,false);
+  const selected=agents.data?.items.some(agent=>agent.id===chosen)?chosen:agents.data?.items[0]?.id;
+  const skills=useFadaData<WorkCatalog>("work/skills"+scope+(selected?"&agent="+encodeURIComponent(selected):""),false);
+  const create=useAction(()=>{agents.reload();skills.reload();});
+  return <div className="space-y-3">
+    {selected&&<Form key={selected} path={"/job/"+id+"/run-goclaw"} action={action}>
+      <input type="hidden" name="mode" value={mode}/>
+      <Field label="Agent GoClaw"><select name="agent" className={selectStyle} value={selected} onChange={event=>setChosen(event.target.value)}>
+        {agents.data?.items.map(agent=><option key={agent.id} value={agent.id}>{agent.name}</option>)}
+      </select></Field>
+      <Field label="Skill GoClaw"><select name="skill" className={selectStyle}>
+        <option value="">Không dùng skill</option>
+        {skills.data?.items.map(skill=><option key={skill.id} value={skill.id}>{skill.name}</option>)}
+      </select></Field>
+      <Field label="Yêu cầu thêm"><Textarea name="request" maxLength={12000} rows={2}/></Field>
+      <Button disabled={action.busy}>{action.busy?"Đang chạy…":mode==="work"?"Chạy Agent GoClaw":"Rà soát bằng GoClaw"}</Button>
+    </Form>}
+    {(agents.error||skills.error)&&<p role="status">{agents.error||skills.error}</p>}
+    <CreateWorkResource category="agents" action={create}/>
+    <CreateWorkResource category="skills" action={create}/>
+  </div>;
+}
+
 export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
   const {data:j,error,reload}=useFadaData<JobData>("job/"+id);
   const action=useAction(reload,"/work/tasks/"+id);
@@ -536,7 +616,9 @@ export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
       </Panel>
       <div className="space-y-4">
         {write&&<Panel title="Hỗ trợ bằng AI">
-          {j.tools&&<TaskAgent id={id} tools={j.tools} action={action} draftBeforeOAuth={draftBeforeOAuth}/>}
+          {j.tools&&(j.tools.native&&j.tools.connected
+            ?<NativeTaskAgent id={id} mode="work" action={action}/>
+            :<TaskAgent id={id} tools={j.tools} action={action} draftBeforeOAuth={draftBeforeOAuth}/>)}
           {j.ai&&<div className="space-y-2 rounded-md border p-3">
             <h3 className="font-medium">Kết quả agent gần nhất</h3>
             <Result text={j.ai}/>
@@ -546,11 +628,14 @@ export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
             <div className="pt-3"><Form path={path} action={action}><Field label="Lý do bị chặn"><Input name="note" required/></Field><Button name="decision" value="block" variant="outline" disabled={action.busy}>Lưu lý do</Button></Form></div>
           </details>
         </Panel>}
-        {j.mode==="review"&&<Panel title="Kiểm tra bản nộp"><Go to={"/agents?task="+id+"&mode=review"}>Kiểm tra bằng agent của tôi</Go></Panel>}
+        {j.mode==="review"&&<Panel title="Kiểm tra bản nộp">{j.tools?.native
+          ?j.tools.connected?<NativeTaskAgent id={id} mode="review" action={action}/>:<Go to="/work/ai">Kết nối model để rà soát</Go>
+          :<Go to={"/agents?task="+id+"&mode=review"}>Kiểm tra bằng agent của tôi</Go>}</Panel>}
         {j.mode==="publish"&&j.approval&&<Panel title="Đăng bản đã duyệt">
           <p>Facebook Page · {j.approval.page_id}</p>
           <div className="flex flex-wrap gap-3"><Go to={"/channels?task="+id}>Kết nối Facebook Page</Go>
-          <Go to={"/agents?task="+id+"&mode=publish"}>Chuẩn bị đăng bằng agent</Go></div>
+          {!j.tools?.native&&<Go to={"/agents?task="+id+"&mode=publish"}>Chuẩn bị đăng bằng agent</Go>}</div>
+          {j.tools?.native&&(j.tools.connected?<NativeTaskAgent id={id} mode="publish" action={action}/>:<Go to="/work/ai">Kết nối model để rà soát</Go>)}
           {j.channel?.page_id===j.approval.page_id&&j.ai&&<Button disabled={action.busy} onClick={()=>void action.send(path+"/publish",{revision:String(j.revision),page_id:j.approval!.page_id})}>Xác nhận đăng</Button>}
         </Panel>}
       </div>
