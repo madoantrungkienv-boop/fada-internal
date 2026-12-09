@@ -8,6 +8,9 @@ from threading import Event, Thread
 import uuid
 
 import gateway_access
+import company_chat
+from company_workspace import configured_tenant_id
+from personal_tenants import TenantProvisionError
 from access_policy import is_owner
 from native_gateway import GatewayError, identity
 from workspace import ACTIVE, can_read, manages
@@ -63,12 +66,22 @@ class Denied(Exception):
 
 
 def rpc(c,person,method,args,root=None):
+    tenant=configured_tenant_id() or TENANT
     if method=='connect':
         owner=is_owner(person)
-        return {'role':'owner' if owner else 'operator','tenant_id':TENANT,'tenant_slug':'fada','tenant_name':'Fada',
+        return {'role':'owner' if owner else 'operator','tenant_id':tenant,'tenant_slug':'fada','tenant_name':'Fada',
+                'user_id':identity(person['email']),
                 'is_owner':owner,'is_master_scope':owner,'edition':'standard','server':{'name':'Fada'}}
     if method in ('tenants.list','tenants.mine'):
-        return {'tenants':[{'id':TENANT,'name':'Fada','slug':'fada','role':'operator'}]}
+        return {'tenants':[{'id':tenant,'name':'Fada','slug':'fada','role':'operator'}]}
+    if method in ('fada.chat.list','fada.chat.get'):
+        chat_id=args.get('id','') if method=='fada.chat.get' else ''
+        if method=='fada.chat.get' and (not isinstance(chat_id,str) or len(chat_id)!=32):
+            raise Denied()
+        try:
+            return company_chat.load(c,person,chat_id)
+        except (PermissionError,LookupError):
+            raise Denied() from None
     if root and is_owner(person) and method in gateway_access.OWNER_RPC:
         return gateway_access.owner_call(root,person,method,args)
     if method in EMPTY:
@@ -199,7 +212,7 @@ def serve(handler,db,root):
                     response.update(ok=True,payload=result)
                 except (Denied,gateway_access.Denied):
                     response.update(ok=False,error={'code':'UNAUTHORIZED' if person else 'TENANT_ACCESS_REVOKED','message':'Tài khoản chưa có quyền cho thao tác này.'})
-                except (GatewayError,OSError):
+                except (GatewayError,OSError,TenantProvisionError):
                     response.update(ok=False,error={'code':'UNAVAILABLE','message':'GoClaw chưa phản hồi.'})
             write_frame(handler.connection,1,json.dumps(response,ensure_ascii=False).encode())
             if not person:

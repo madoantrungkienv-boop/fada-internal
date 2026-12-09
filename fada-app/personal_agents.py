@@ -29,10 +29,20 @@ def execute(c,root,email,agent,request,*,job=None,mode="work",skill=None,context
     if skill and skill['email']!=email:
         instructions += '\n\nHướng dẫn áp dụng cho công việc này:\n'+skill['instructions']
         own_skill=None
+
+    def read_task():
+        person=authorize(c) if authorize else None
+        current=pipeline.context(c,person,job['id'],mode) if person and person['email']==email else None
+        if (not current or any(current[field]!=job[field] for field in ('revision','assignment_version','assignee')) or
+                not pipeline.available_resource(c,email,'agent',agent['id'],current) or
+                (skill and not pipeline.available_resource(c,email,'skill',skill['id'],current))):
+            raise pipeline.StaleRun()
+        return {key:current[key] for key in ('title','brief','status','due')}
+
     output,tokens,usage=run(c,root,email,connection,'own-'+agent['id'][:26],context or {'request':request},
                  personal_agent=(agent['name'],instructions),
                  personal_skill=(own_skill['id'],own_skill['instructions']) if own_skill else None,
-                 authorize=authorize)
+                 authorize=authorize,read_task=read_task if job else None)
     c.execute('BEGIN IMMEDIATE')
     person=c.execute("""SELECT * FROM people WHERE email=?
                         AND email NOT IN (SELECT email FROM locked_people)""",(email,)).fetchone()

@@ -3,11 +3,21 @@ import hashlib
 import json
 import secrets
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener,urlopen
+from scoped_gateway import NoRedirect
 
 HOST = 'https://openrouter.ai'
 API = HOST + '/api/v1'
 DEFAULT_MODEL = 'openai/gpt-4.1-mini'
+
+
+def verify_credential(provider,key):
+    # Read-only authentication check. Usage, balances and provider responses are discarded.
+    endpoint={'openai':'https://api.openai.com/v1/models','openrouter':API+'/key'}[provider]
+    request=Request(endpoint,headers={'Authorization':'Bearer '+key})
+    with build_opener(NoRedirect()).open(request,timeout=8) as response:
+        if response.code!=200:
+            raise ValueError('Provider authentication failed')
 
 
 def authorize(origin, state):

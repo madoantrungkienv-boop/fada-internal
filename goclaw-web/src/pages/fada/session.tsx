@@ -4,7 +4,7 @@ import { AppLayout } from "@/components/layout/app-layout";
 import { useAuthStore } from "@/stores/use-auth-store";
 import { markSetupSkipped } from "@/lib/setup-skip";
 
-type Session = { email: string; displayName: string; lead: boolean; owner:boolean; role:"owner"|"lead"|"member"; gatewayUser:string; gatewayTenant:string };
+type Session = { email: string; displayName: string; lead: boolean; owner:boolean; role:"owner"|"lead"|"member"; gatewayUser:string; gatewayTenant:string; companyWorkspace:boolean };
 const FadaSession = createContext<(Session & {refresh:()=>void}) | null>(null);
 export const useFadaSession = () => useContext(FadaSession);
 

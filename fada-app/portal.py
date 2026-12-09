@@ -24,7 +24,10 @@ from urllib.request import urlopen
 import ai_login
 import account_password
 import ai_lifecycle
-from personal_tenants import TenantProvisionError
+import company_chat
+from company_inference import ModelUnavailable
+from company_workspace import configured_tenant_id,enroll
+from personal_tenants import TenantDirectory,TenantProvisionError
 import staff_board
 import access_policy as access
 import gateway_access
@@ -243,6 +246,8 @@ class Portal(BaseHTTPRequestHandler):
                     return self.send(403,'{}',content_type='application/json')
                 except LookupError:
                     return self.send(404,'{}',content_type='application/json')
+                except TenantProvisionError:
+                    return self.send(503,'{}',content_type='application/json')
                 return self.send(200,json.dumps(data,ensure_ascii=False),content_type='application/json')
             if path == '/_owner-auth':
                 return self.send(204 if access.is_owner(person) else 403)
@@ -769,6 +774,20 @@ class Portal(BaseHTTPRequestHandler):
             person = self.person(c)
             if not person:
                 return self.send(403)
+            if path=='/ai/chat':
+                try:
+                    answer=company_chat.send(c,ROOT,person,field('chat'),field('agent'),field('message'),authorize=self.person)
+                except PermissionError:
+                    return self.send(403)
+                except LookupError:
+                    return self.send(404)
+                except (pipeline.StaleRun,ModelUnavailable) as error:
+                    c.rollback()
+                    return self.send(409,page(str(error) or 'Phiên hoặc nội dung đã thay đổi',''))
+                except (OSError,GatewayError,TenantProvisionError,InvalidToken,KeyError,ValueError):
+                    c.rollback()
+                    return self.send(502,page('Chưa chạy được model cá nhân',''))
+                return self.redirect('/chat/'+answer['id'])
             if path == '/ai/skills' or re.fullmatch(r'/ai/skills/[a-f0-9]{32}',path):
                 return self.save_skill(c,person,field,path.rsplit('/',1)[-1] if path!='/ai/skills' else '')
             if path == '/ai/channel':
@@ -842,8 +861,10 @@ class Portal(BaseHTTPRequestHandler):
                     if status!=204:
                         return self.send(status)
                     if action=='lock':
-                        ai_lifecycle.disconnect(c,email)
+                        ai_lifecycle.disconnect(c,email,actor=person['email'])
                     c.commit()
+                    if action=='lock' and not ai_lifecycle.cleanup_company(c,ROOT,email=email):
+                        return self.send(409,page('Đã khóa tài khoản. Đang thu hồi khóa AI.',''))
                     return self.redirect('/team')
                 if role not in (access.MEMBER,access.LEAD) or not 3 <= len(email) <= 254 or email.count('@') != 1 or any(ch.isspace() for ch in email):
                     return self.send(400, page('Thông tin lời mời không hợp lệ', '<a href="/team">Quay lại</a>'))
@@ -858,6 +879,12 @@ class Portal(BaseHTTPRequestHandler):
                 if actual_role != role:
                     return self.send(409, page('Email đã có vai trò khác', '<a href="/team">Quay lại</a>'))
                 c.commit()
+                tenant_id=configured_tenant_id()
+                if tenant_id:
+                    try:
+                        enroll(c,TenantDirectory(ROOT,ai_lifecycle.gateway_port()),email,tenant_id)
+                    except (OSError,TenantProvisionError,KeyError,ValueError):
+                        return self.send(503,page('Chưa cấp quyền vào tenant Fada. Hãy thử lại.',''))
                 link = invite(email)
                 if self.headers.get('X-Fada-Client')=='native':
                     return self.send(201,json.dumps({'invite':link}),content_type='application/json')
@@ -1161,6 +1188,9 @@ class Portal(BaseHTTPRequestHandler):
         except pipeline.StaleRun:
             c.rollback()
             return self.send(409,page('Công việc hoặc quyền truy cập đã thay đổi','<p>Mở lại công việc trước khi chạy agent.</p>'))
+        except ModelUnavailable as error:
+            c.rollback()
+            return failure(str(error),409)
         except (OSError,ValueError,KeyError,IndexError,StopIteration,InvalidToken,GatewayError,TenantProvisionError):
             c.rollback()
             return failure('Chưa thực hiện được. Kiểm tra kết nối AI, hạn mức hoặc số agent cá nhân.',502)
@@ -1377,6 +1407,8 @@ class Portal(BaseHTTPRequestHandler):
         try:
             vault = cipher(ROOT)
             key = ai_login.exchange(field('code'), vault.decrypt(row['verifier']).decode())
+            if configured_tenant_id():
+                ai_login.verify_credential('openrouter',key)
         except (OSError, ValueError, KeyError, InvalidToken):
             return self.redirect('/ai?connection=failed')
         c.execute('BEGIN IMMEDIATE')
@@ -1386,13 +1418,16 @@ class Portal(BaseHTTPRequestHandler):
         if (expected_epoch!=ai_lifecycle.epoch(c,email) or
                 (tuple(previous) if previous else None)!=(tuple(current) if current else None)):
             return self.redirect('/ai?connection=failed')
-        ai_lifecycle.bump(c,email)
-        ai_lifecycle.retire(c,email)
+        ai_lifecycle.rotate(c,email)
         c.execute("""INSERT INTO ai_connections(email,credential,model,notes,provider) VALUES (?,?,?,'','openrouter')
                      ON CONFLICT(email) DO UPDATE SET credential=excluded.credential,
                      provider=excluded.provider,model=excluded.model""",
                   (email, vault.encrypt(key.encode()), ai_login.DEFAULT_MODEL))
+        ai_lifecycle.audit_connection(c,email,email,'ai.replace' if previous else 'ai.connect',
+                                      previous,ai_lifecycle.connection(c,email))
         c.commit()
+        if not ai_lifecycle.cleanup_company(c,ROOT,email=email):
+            return self.redirect('/ai?connection=pending')
         if row['task_id'] and pipeline.context(c,person,row['task_id'],'work'):
             return self.redirect('/work/tasks/'+row['task_id'])
         return self.redirect('/ai?connection=ok')
@@ -1400,13 +1435,28 @@ class Portal(BaseHTTPRequestHandler):
     def save_ai(self, c, person, field):
         email = person['email']
         action = field('action')
+        submitted=field('key')
+        if action=='save' and configured_tenant_id() and re.fullmatch(r'sk-[a-zA-Z0-9_-]{10,509}',submitted):
+            previous_epoch=ai_lifecycle.epoch(c,email)
+            try:
+                ai_login.verify_credential('openai',submitted)
+            except (OSError,ValueError):
+                return self.send(400,page('Chưa xác minh được khóa OpenAI',''))
+        else:
+            previous_epoch=None
         c.execute('BEGIN IMMEDIATE')
         person=self.person(c)
         if not person:
             return self.send(403)
+        if previous_epoch is not None and ai_lifecycle.epoch(c,email)!=previous_epoch:
+            return self.send(409,page('Kết nối AI đã thay đổi. Mở lại biểu mẫu.',''))
         task_id=field('task')
         if task_id and not pipeline.context(c,person,task_id,'work'):
             return self.send(404)
+        previous=ai_lifecycle.connection(c,email)
+        display_name=field('display_name') or (previous['display_name'] if previous else 'Model cá nhân')
+        if len(display_name)>120 or any(ord(value)<32 for value in display_name):
+            return self.send(400,page('Tên hiển thị chưa hợp lệ',''))
         if action == 'openrouter':
             ai_lifecycle.bump(c,email)
             state = secrets.token_urlsafe(32)
@@ -1422,26 +1472,37 @@ class Portal(BaseHTTPRequestHandler):
             model, notes = field('model'), field('notes')
             if not re.fullmatch(r'[a-zA-Z0-9_.:-]+/[a-zA-Z0-9_.:-]+', model) or len(model)>128 or len(notes)>6000:
                 return self.send(400, page('Kiểm tra lại mô hình', '<a href="/ai">Quay lại</a>'))
-            c.execute("UPDATE ai_connections SET model=?,notes=? WHERE email=? AND provider='openrouter'",
-                      (model, notes, email))
+            if not previous or previous['provider']!='openrouter':
+                return self.send(409)
+            if display_name!=previous['display_name']:
+                ai_lifecycle.rotate(c,email)
+            c.execute("UPDATE ai_connections SET model=?,notes=?,display_name=? WHERE email=? AND provider='openrouter'",
+                      (model, notes, display_name,email))
+            ai_lifecycle.audit_connection(c,email,email,'ai.settings',previous,previous)
             c.commit()
+            if not ai_lifecycle.cleanup_company(c,ROOT,email=email):
+                return self.send(409,page('Đã lưu cấu hình. Đang thu hồi phiên AI cũ.',''))
             return self.redirect('/ai')
         if action == 'disconnect':
-            ai_lifecycle.disconnect(c,email)
+            ai_lifecycle.disconnect(c,email,actor=email)
         elif action == 'save':
             key, model, notes = (field(name) for name in ('key','model','notes'))
             old = c.execute("SELECT credential FROM ai_connections WHERE email=? AND provider='openai'", (email,)).fetchone()
             if not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,100}', model) or len(notes)>6000 or (not key and not old) or (key and not re.fullmatch(r'sk-[a-zA-Z0-9_-]{10,509}', key)):
                 return self.send(400, page('Kiểm tra lại kết nối', '<a href="/ai">Quay lại</a>'))
             credential = cipher(ROOT).encrypt(key.encode()) if key else old['credential']
-            if key:
-                ai_lifecycle.bump(c,email)
-                ai_lifecycle.retire(c,email)
+            if key or (previous and display_name!=previous['display_name']):
+                ai_lifecycle.rotate(c,email)
                 c.execute('DELETE FROM ai_login_states WHERE email=?',(email,))
-            c.execute('INSERT OR REPLACE INTO ai_connections(email,credential,model,notes) VALUES (?,?,?,?)', (email,credential,model,notes))
+            c.execute('''INSERT OR REPLACE INTO ai_connections(email,credential,model,notes,display_name) VALUES (?,?,?,?,?)''',
+                      (email,credential,model,notes,display_name))
+            event='ai.replace' if key and previous else 'ai.connect' if key else 'ai.settings'
+            ai_lifecycle.audit_connection(c,email,email,event,previous,ai_lifecycle.connection(c,email))
         else:
             return self.send(400)
         c.commit()
+        if not ai_lifecycle.cleanup_company(c,ROOT,email=email):
+            return self.send(409,page('Đã cập nhật cấu hình. Đang thu hồi khóa AI cũ.',''))
         return self.redirect('/job/'+task_id if task_id else '/ai')
 
     def run_ai(self, c, person, job_id, profile, engine, skill):

@@ -1,0 +1,165 @@
+--- a/internal/store/pg/providers.go
++++ b/internal/store/pg/providers.go
+@@ -11,6 +11,7 @@
+ 
+ 	"github.com/nextlevelbuilder/goclaw/internal/crypto"
+ 	"github.com/nextlevelbuilder/goclaw/internal/store"
++	"github.com/nextlevelbuilder/goclaw/internal/store/base"
+ )
+ 
+ // PGProviderStore implements store.ProviderStore backed by Postgres.
+@@ -62,6 +63,7 @@
+ 			display_name = EXCLUDED.display_name, provider_type = EXCLUDED.provider_type,
+ 			api_base = EXCLUDED.api_base, api_key = EXCLUDED.api_key,
+ 			enabled = EXCLUDED.enabled, settings = EXCLUDED.settings, updated_at = EXCLUDED.updated_at
++		 WHERE llm_providers.owner_user_id IS NULL
+ 		 RETURNING id`,
+ 		p.ID, p.Name, p.DisplayName, p.ProviderType, p.APIBase, apiKey, p.Enabled, settings, now, now, tid,
+ 	).Scan(&actualID)
+@@ -79,7 +81,7 @@
+ 	var p store.LLMProviderData
+ 	err = pkgSqlxDB.GetContext(ctx, &p,
+ 		`SELECT id, name, display_name, provider_type, api_base, api_key, enabled, settings, created_at, updated_at, tenant_id
+-		 FROM llm_providers WHERE id = $1`+tClause,
++		 FROM llm_providers WHERE id = $1 AND owner_user_id IS NULL`+tClause,
+ 		append([]any{id}, tArgs...)...,
+ 	)
+ 	if err != nil {
+@@ -97,7 +99,7 @@
+ 	var p store.LLMProviderData
+ 	err = pkgSqlxDB.GetContext(ctx, &p,
+ 		`SELECT id, name, display_name, provider_type, api_base, api_key, enabled, settings, created_at, updated_at, tenant_id
+-		 FROM llm_providers WHERE name = $1`+tClause,
++		 FROM llm_providers WHERE name = $1 AND owner_user_id IS NULL`+tClause,
+ 		append([]any{name}, tArgs...)...,
+ 	)
+ 	if err != nil {
+@@ -115,7 +117,7 @@
+ 	var result []store.LLMProviderData
+ 	err = pkgSqlxDB.SelectContext(ctx, &result,
+ 		`SELECT id, name, display_name, provider_type, api_base, api_key, enabled, settings, created_at, updated_at, tenant_id
+-		 FROM llm_providers WHERE true`+tClause+` ORDER BY name`, tArgs...)
++		 FROM llm_providers WHERE owner_user_id IS NULL`+tClause+` ORDER BY name`, tArgs...)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -130,7 +132,7 @@
+ 	var result []store.LLMProviderData
+ 	err := pkgSqlxDB.SelectContext(ctx, &result,
+ 		`SELECT id, name, display_name, provider_type, api_base, api_key, enabled, settings, created_at, updated_at, tenant_id
+-		 FROM llm_providers WHERE true ORDER BY name`)
++		 FROM llm_providers WHERE owner_user_id IS NULL ORDER BY name`)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -150,14 +152,29 @@
+ 			updates["api_key"] = encrypted
+ 		}
+ 	}
++	if _, ok := updates["owner_user_id"]; ok {
++		return ErrFadaProviderUnavailable
++	}
++	if _, ok := updates["fada_generation"]; ok {
++		return ErrFadaProviderUnavailable
++	}
++	var query string
++	var args []any
++	var err error
+ 	if store.IsCrossTenant(ctx) {
+-		return execMapUpdate(ctx, s.db, "llm_providers", id, updates)
+-	}
+-	tid := store.TenantIDFromContext(ctx)
+-	if tid == uuid.Nil {
+-		return fmt.Errorf("tenant_id required")
+-	}
+-	return execMapUpdateWhereTenant(ctx, s.db, "llm_providers", updates, id, tid)
++		query, args, err = base.BuildMapUpdate(pgDialect, "llm_providers", id, updates)
++	} else {
++		tid := store.TenantIDFromContext(ctx)
++		if tid == uuid.Nil {
++			return fmt.Errorf("tenant_id required")
++		}
++		query, args, err = base.BuildMapUpdateWhereTenant(pgDialect, "llm_providers", updates, id, tid)
++	}
++	if err != nil || query == "" {
++		return err
++	}
++	_, err = s.db.ExecContext(ctx, query+" AND owner_user_id IS NULL", args...)
++	return err
+ }
+ 
+ func (s *PGProviderStore) DeleteProvider(ctx context.Context, id uuid.UUID) error {
+@@ -190,7 +207,8 @@
+ 		                 AND agent_id IN (SELECT id FROM agents WHERE tenant_id = $2)`
+ 		updateArgs = []any{id, tid}
+ 	}
+-	res, err := tx.ExecContext(ctx, updateQuery, updateArgs...)
++	res, err := tx.ExecContext(ctx, updateQuery+
++		" AND EXISTS (SELECT 1 FROM llm_providers WHERE id = $1 AND owner_user_id IS NULL)", updateArgs...)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -200,7 +218,7 @@
+ 	}
+ 
+ 	if _, err := tx.ExecContext(ctx,
+-		"DELETE FROM llm_providers WHERE id = $1"+tClause,
++		"DELETE FROM llm_providers WHERE id = $1 AND owner_user_id IS NULL"+tClause,
+ 		append([]any{id}, tArgs...)...,
+ 	); err != nil {
+ 		return err
+--- a/cmd/gateway.go
++++ b/cmd/gateway.go
+@@ -50,6 +50,7 @@
+ 	"github.com/nextlevelbuilder/goclaw/internal/security"
+ 	"github.com/nextlevelbuilder/goclaw/internal/skills"
+ 	"github.com/nextlevelbuilder/goclaw/internal/store"
++	"github.com/nextlevelbuilder/goclaw/internal/store/pg"
+ 	"github.com/nextlevelbuilder/goclaw/internal/systemmessages"
+ 	"github.com/nextlevelbuilder/goclaw/internal/tools"
+ 	usagecaps "github.com/nextlevelbuilder/goclaw/internal/usage/caps"
+@@ -757,6 +758,11 @@
+ 	// Register all RPC methods
+ 	server.SetLogTee(logTee)
+ 	server.SetRuntimeLogsHandler(httpapi.NewRuntimeLogsHandler(logTee))
++	if os.Getenv("GOCLAW_FADA_PERSONAL_ENABLED") == "1" {
++		if owned, ok := pgStores.Providers.(*pg.PGProviderStore); ok {
++			server.SetFadaPersonalHandler(httpapi.NewFadaPersonalHandler(owned, pgStores.APIKeys))
++		}
++	}
+ 	pairingMethods, heartbeatMethods, chatMethods, cfgPermsMethods := registerAllMethods(server, agentRouter, pgStores.Sessions, pgStores.Tracing, pgStores.RunTimeline, pgStores.Cron, pgStores.Pairing, cfg, cfgPath, workspace, dataDir, msgBus, execApprovalMgr, pgStores.Agents, pgStores.Skills, pgStores.ConfigSecrets, pgStores.Teams, pgStores.AgentLinks, contextFileInterceptor, logTee, pgStores.Heartbeats, pgStores.ConfigPermissions, pgStores.SystemConfigs, pgStores.Tenants, pgStores.SkillTenantCfgs, audioMgr, usageCapSvc, providerRegistry, teamWorkEmbedder)
+ 
+ 	// Phase 3: Agent hooks RPC methods (hooks.list/create/update/delete/toggle/test/history).
+--- a/internal/gateway/server.go
++++ b/internal/gateway/server.go
+@@ -843,6 +843,11 @@
+ 	s.handlers = append(s.handlers, h)
+ }
+ 
++// SetFadaPersonalHandler adds the owner-scoped personal-model endpoints.
++func (s *Server) SetFadaPersonalHandler(h *httpapi.FadaPersonalHandler) {
++	s.handlers = append(s.handlers, h)
++}
++
+ // SetRuntimeLogsHandler sets the runtime log aggregate handler.
+ func (s *Server) SetRuntimeLogsHandler(h *httpapi.RuntimeLogsHandler) {
+ 	s.handlers = append(s.handlers, h)
+--- a/internal/upgrade/version.go
++++ b/internal/upgrade/version.go
+@@ -2,4 +2,4 @@
+ 
+ // RequiredSchemaVersion is the schema migration version this binary requires.
+ // Bump this whenever adding a new SQL migration file.
+-const RequiredSchemaVersion uint = 99
++const RequiredSchemaVersion uint = 101
+--- a/internal/gateway/methods/api_keys.go
++++ b/internal/gateway/methods/api_keys.go
+@@ -136,7 +136,7 @@
+ 		Scopes:    params.Scopes,
+ 		OwnerID:   ownerID,
+ 		TenantID:  tenantID,
+-		CreatedBy: store.UserIDFromContext(ctx),
++		CreatedBy: client.UserID(),
+ 		CreatedAt: now,
+ 		UpdatedAt: now,
+ 	}

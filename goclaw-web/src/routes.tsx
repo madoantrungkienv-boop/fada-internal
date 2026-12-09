@@ -169,6 +169,13 @@ function LegacyWorkTool({section}:{section:string}) {
   return <Navigate to={root+(id?"/"+id:"")+(suffix?"?"+suffix:"")} replace/>;
 }
 
+function WorkspaceChatRoute() {
+  const session=useFadaSession();
+  return session?.companyWorkspace
+    ? <FadaPage section="chat"/>
+    : <ChatPage/>;
+}
+
 export function AppRoutes() {
   return (
     <ErrorBoundary>
@@ -215,7 +222,7 @@ export function AppRoutes() {
         >
           <Route index element={<Navigate to={ROUTES.OVERVIEW} replace />} />
           <Route path={ROUTES.OVERVIEW} element={<OverviewPage />} />
-          <Route path={ROUTES.CHAT_PATTERN} element={<ChatPage />} />
+          <Route path={ROUTES.CHAT_PATTERN} element={<WorkspaceChatRoute />} />
           <Route path={ROUTES.IMPORT_EXPORT} element={<RequireAdmin><ImportExportPage /></RequireAdmin>} />
           <Route path={ROUTES.BACKUP_RESTORE} element={<RequireAdmin><BackupRestorePage /></RequireAdmin>} />
           <Route path={ROUTES.AGENT_CODEX_POOL} element={<RequireAdmin><AgentCodexPoolPage /></RequireAdmin>} />
