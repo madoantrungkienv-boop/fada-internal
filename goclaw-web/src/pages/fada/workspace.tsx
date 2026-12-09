@@ -15,7 +15,7 @@ type Work = {id:string;title:string;status:string;due:string;timing:string;proje
 type BoardData = {tasks:Work[];states:string[];projects:Project[];people:Member[]};
 type Channel = {page_id?:string;label?:string;version?:string};
 type JobData = Omit<Work,"owner"|"projectId"|"publish"> & {
-  brief:string;dueValue:string;editable:boolean;assigned:boolean;managed:boolean;revision:number;
+  brief:string;dueValue:string;editable:boolean;assigned:boolean;managed:boolean;revision:number;assignmentVersion:number;
   result:string;draft:string;files:{id:string;name:string;media:boolean}[];
   reviews:{actor:string;event:string;note:string}[];mode?:string;ai?:string;
   tools?:{connected:boolean;agents:Pick<Item,"id"|"name"|"shared">[];skills:Pick<Item,"id"|"name"|"shared">[]};
@@ -383,14 +383,14 @@ function Board() {
   </Shell>;
 }
 
-function TaskAgent({id,tools,action}:{id:string;tools:NonNullable<JobData["tools"]>;action:FormAction}) {
+function TaskAgent({id,tools,action,draftBeforeOAuth}:{id:string;tools:NonNullable<JobData["tools"]>;action:FormAction;draftBeforeOAuth:Fields}) {
   const [chosen,setChosen]=useState("");
   const selected=tools.agents.some(agent=>agent.id===chosen)?chosen:tools.agents[0]?.id;
   if(!tools.connected)return <details className="rounded-md border p-3">
     <summary className="cursor-pointer font-medium">Kết nối model để dùng agent</summary>
     <div className="space-y-3 pt-3">
       <Button type="button" variant="outline" disabled={action.busy}
-        onClick={()=>void action.send("/ai",{action:"openrouter",task:id})}>Đăng nhập bằng OpenRouter</Button>
+        onClick={()=>void action.send("/ai",{action:"openrouter",task:id,...draftBeforeOAuth})}>Đăng nhập bằng OpenRouter</Button>
       <Form path="/ai" action={action}>
         <input type="hidden" name="task" value={id}/>
         <input type="hidden" name="action" value="save"/>
@@ -427,6 +427,8 @@ export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
   if(!j)return <Waiting error={error}/>;
   const path="/job/"+id;
   const control=j.managed && j.revision>0, write=j.assigned && j.editable;
+  const draftVersion={revision:String(j.revision),assignment_version:String(j.assignmentVersion)};
+  const draftBeforeOAuth:Fields=draft===null?{}:{save_draft:"yes",draft,...draftVersion};
   const detail=<>
     {!embedded&&<Go to="/work">{j.managed?"← Bảng công việc":"← Việc của tôi"}</Go>}
     <div className="flex flex-wrap gap-2 text-sm"><strong>{j.status}</strong><span>{j.project} · {j.due}</span></div>
@@ -446,7 +448,15 @@ export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
       <Panel title="Kết quả và nhận xét">
         {!!j.result&&<Result text={j.result}/>}
         {j.reviews.map((note,index)=><div key={index} className="rounded-md border p-3"><strong>{note.event}</strong><Result text={note.note}/></div>)}
-        {write&&<Form path={path} action={action}><Field label="Kết quả hoặc link bàn giao"><Textarea name="draft" value={draft??j.draft} onChange={event=>setDraft(event.target.value)} rows={5} required/></Field><Button disabled={action.busy}>Nộp kết quả</Button></Form>}
+        {write&&<Form path={path} action={action}>
+          <input type="hidden" name="revision" value={draftVersion.revision}/>
+          <input type="hidden" name="assignment_version" value={draftVersion.assignment_version}/>
+          <Field label="Kết quả hoặc link bàn giao"><Textarea name="draft" value={draft??j.draft} onChange={event=>setDraft(event.target.value)} rows={5} required/></Field>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={action.busy}>Nộp kết quả</Button>
+            <Button disabled={action.busy} name="decision" value="save-draft" variant="outline" formNoValidate>Lưu nháp</Button>
+          </div>
+        </Form>}
         {control&&<Form path={path} action={action}>
           <input type="hidden" name="revision" value={j.revision}/>
           <Field label="Nhận xét"><Textarea name="note" maxLength={800}/></Field>
@@ -466,7 +476,7 @@ export function Task({id,embedded=false}:{id:string;embedded?:boolean}) {
       </Panel>
       <div className="space-y-4">
         {write&&<Panel title="Hỗ trợ bằng AI">
-          {j.tools&&<TaskAgent id={id} tools={j.tools} action={action}/>}
+          {j.tools&&<TaskAgent id={id} tools={j.tools} action={action} draftBeforeOAuth={draftBeforeOAuth}/>}
           {j.ai&&<div className="space-y-2 rounded-md border p-3">
             <h3 className="font-medium">Kết quả agent gần nhất</h3>
             <Result text={j.ai}/>

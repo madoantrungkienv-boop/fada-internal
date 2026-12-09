@@ -43,6 +43,13 @@ def editable_draft(c,job,email):
     return draft['content'] if draft else job['draft'] if job['status']=='Cần sửa' else ''
 
 
+def save_draft(c,job,email,content):
+    c.execute('''INSERT INTO task_drafts(job_id,email,content,assignment_version)
+                 VALUES (?,?,?,?) ON CONFLICT(job_id,email) DO UPDATE SET
+                    content=excluded.content,assignment_version=excluded.assignment_version''',
+              (job['id'],email,content,job['assignment_version']))
+
+
 def approval(c,job):
     return c.execute('SELECT * FROM publication_approvals WHERE job_id=? AND revision=?',(job['id'],job['revision'])).fetchone()
 
