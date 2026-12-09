@@ -4,9 +4,12 @@ import hashlib
 import json
 import socket
 import struct
+from threading import Event, Thread
 import uuid
 
-from native_gateway import identity
+import gateway_access
+from access_policy import is_owner
+from native_gateway import GatewayError, identity
 from workspace import ACTIVE, can_read, manages
 
 TENANT = '00000000-0000-0000-0000-000000000000'
@@ -59,12 +62,15 @@ class Denied(Exception):
     pass
 
 
-def rpc(c,person,method,args):
+def rpc(c,person,method,args,root=None):
     if method=='connect':
-        return {'role':'operator','tenant_id':TENANT,'tenant_slug':'fada','tenant_name':'Fada',
-                'is_owner':False,'is_master_scope':False,'edition':'standard','server':{'name':'Fada'}}
+        owner=is_owner(person)
+        return {'role':'owner' if owner else 'operator','tenant_id':TENANT,'tenant_slug':'fada','tenant_name':'Fada',
+                'is_owner':owner,'is_master_scope':owner,'edition':'standard','server':{'name':'Fada'}}
     if method in ('tenants.list','tenants.mine'):
         return {'tenants':[{'id':TENANT,'name':'Fada','slug':'fada','role':'operator'}]}
+    if root and is_owner(person) and method in gateway_access.OWNER_RPC:
+        return gateway_access.owner_call(root,person,method,args)
     if method in EMPTY:
         return EMPTY[method]
     if method=='teams.list':
@@ -123,7 +129,7 @@ def receive_frame(reader):
     return flags&15,bytes(v^mask[i%4] for i,v in enumerate(message))
 
 
-def serve(handler,db):
+def serve(handler,db,root):
     key=handler.headers.get('Sec-WebSocket-Key','')
     try:
         correct=len(base64.b64decode(key,validate=True))==16
@@ -132,8 +138,13 @@ def serve(handler,db):
     if not correct or handler.headers.get('Upgrade','').lower()!='websocket' or handler.headers.get('Sec-WebSocket-Version')!='13':
         return handler.send(400)
     with closing(db()) as c:
-        if handler.person(c) is None:
+        initial=handler.person(c)
+        if initial is None:
             return handler.send(403)
+    expected=(initial['email'],initial['role'])
+    def active(c):
+        person=handler.person(c)
+        return person if person and (person['email'],person['role'])==expected else None
     accept=base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
     handler.send_response(101)
     for name,val in [('Upgrade','websocket'),('Connection','Upgrade'),('Sec-WebSocket-Accept',accept)]:
@@ -142,6 +153,24 @@ def serve(handler,db):
     handler.close_connection=True
     handler.connection.settimeout(90)
     connected=False
+    stopped=Event()
+
+    def watch_session():
+        while not stopped.wait(1):
+            try:
+                with closing(db()) as c:
+                    if active(c):
+                        continue
+            except OSError:
+                pass
+            try:
+                handler.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
+
+    watcher=Thread(target=watch_session,daemon=True)
+    watcher.start()
     try:
         while True:
             opcode,raw=receive_frame(handler.rfile)
@@ -159,17 +188,23 @@ def serve(handler,db):
             method,args=msg.get('method'),msg.get('params') or {}
             response={'type':'res','id':msg['id']}
             with closing(db()) as c:
-                person=handler.person(c)
+                person=active(c)
                 try:
                     if not person or not isinstance(args,dict) or not isinstance(method,str) or (not connected and method!='connect'):
                         raise Denied()
-                    result=rpc(c,person,method,args)
+                    result=rpc(c,person,method,args,root)
+                    if not active(c):
+                        raise Denied()
                     connected=True
                     response.update(ok=True,payload=result)
-                except Denied:
+                except (Denied,gateway_access.Denied):
                     response.update(ok=False,error={'code':'UNAUTHORIZED' if person else 'TENANT_ACCESS_REVOKED','message':'Tài khoản chưa có quyền cho thao tác này.'})
+                except (GatewayError,OSError):
+                    response.update(ok=False,error={'code':'UNAVAILABLE','message':'GoClaw chưa phản hồi.'})
             write_frame(handler.connection,1,json.dumps(response,ensure_ascii=False).encode())
             if not person:
                 break
     except (OSError,EOFError,ValueError,UnicodeError):
         return
+    finally:
+        stopped.set()

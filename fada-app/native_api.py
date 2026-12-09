@@ -1,5 +1,6 @@
 import re
 
+from access_policy import is_manager,is_owner
 import task_pipeline as pipeline
 from fada_views import date_label, display_names, due_state
 from facebook_publish import media_kind
@@ -23,9 +24,10 @@ def legacy_location(path):
 
 def data(c,person,route,query,root):
     email=person['email']
-    lead=person['role']=='lead'
+    lead=is_manager(person)
+    owner=is_owner(person)
     if route=='session':
-        return dict(email=email,lead=lead,displayName=display_names(c).get(email,email),
+        return dict(email=email,lead=lead,owner=owner,role=person['role'],displayName=display_names(c).get(email,email),
                     gatewayUser=identity(email),gatewayTenant=TENANT)
     if route=='board':
         names=display_names(c)
@@ -38,7 +40,7 @@ def data(c,person,route,query,root):
                          timing=due_state(row),assignee=row['assignee'],owner=names.get(row['assignee'],row['assignee']),
                          project=name_by_id.get(row['project_id'],'Dự án'),projectId=row['project_id'],publish=bool(row['requires_publish'])))
         people=[dict(email=x['email'],name=names.get(x['email'],x['email'])) for x in c.execute(
-                "SELECT email FROM people WHERE role='admin' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email")] if projects else []
+                "SELECT email FROM people WHERE role='member' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email")] if projects else []
         return dict(tasks=safe,states=STATES,projects=[dict(id=p['id'],name=p['name']) for p in projects],people=people)
     if route.startswith('job/'):
         job=c.execute('SELECT * FROM jobs WHERE id=?',(route.split('/')[1],)).fetchone()
@@ -70,34 +72,41 @@ def data(c,person,route,query,root):
                     assigned=assigned,managed=managed,editable=editable,files=files,reviews=reviews,mode=mode,ai=ai['output'] if ai else None,
                     requiresPublish=bool(job['requires_publish']),approval=dict(approval) if approval else None,
                     channel=channel,receipt=dict(receipt) if receipt else None)
-    if route in ('projects','report','team','integrations') and not lead:
+    if (route in ('projects','report') and not lead) or (route in ('team','integrations','access-audit') and not owner):
         raise PermissionError()
     if route=='projects':
-        projects=[dict(row) for row in c.execute('SELECT * FROM projects ORDER BY name')]
-        members=[dict(row) for row in c.execute("SELECT email FROM people WHERE role='admin' AND email NOT IN (SELECT email FROM locked_people) ORDER BY email")]
-        grants=[dict(row) for row in c.execute('SELECT * FROM project_managers')]
+        projects=[dict(row) for row in c.execute('SELECT * FROM projects ORDER BY name') if manages(c,person,row['id'])]
+        members=[dict(row) for row in c.execute("SELECT email FROM people WHERE role IN ('lead','member') AND email NOT IN (SELECT email FROM locked_people) ORDER BY email")] if owner else []
+        grants=[dict(row) for row in c.execute('SELECT * FROM project_managers')] if owner else []
         resources={kind:[dict(id=row['id'],name=row['name']) for row in pipeline.available_resources(c,email,kind)]
                    for kind in ('agent','skill')}
         shares=[dict(row) for row in c.execute("""SELECT g.*,coalesce(a.name,s.name) AS name
               FROM project_ai_grants g LEFT JOIN personal_agents a ON g.kind='agent' AND a.id=g.item_id
-              LEFT JOIN personal_skills s ON g.kind='skill' AND s.id=g.item_id""")]
+              LEFT JOIN personal_skills s ON g.kind='skill' AND s.id=g.item_id""")
+                if manages(c,person,row['project_id']) and (owner or row['owner_email']==email)]
         return dict(projects=projects,members=members,grants=grants,resources=resources,shares=shares)
     if route=='report':
         names=display_names(c)
-        jobs=c.execute('SELECT * FROM jobs').fetchall()
+        jobs=[job for job in c.execute('SELECT * FROM jobs') if manages(c,person,job['project_id'])]
         result=[]
-        for row in c.execute("SELECT email FROM people WHERE role='admin' ORDER BY email"):
-            owner=row['email']
-            assigned=[j for j in jobs if j['assignee']==owner]
-            result.append(dict(email=owner,name=names.get(owner,owner),total=len(assigned),
+        for row in c.execute("SELECT email FROM people WHERE role='member' ORDER BY email"):
+            member=row['email']
+            assigned=[j for j in jobs if j['assignee']==member]
+            if not assigned and not owner:
+                continue
+            result.append(dict(email=member,name=names.get(member,member),total=len(assigned),
                 review=sum(j['status']=='Chờ duyệt' for j in assigned),done=sum(j['status']=='Hoàn thành' for j in assigned),
                 approved=sum(j['status']=='Đã duyệt' for j in assigned),overdue=sum(due_state(j)=='overdue' for j in assigned)))
-        posts=[dict(row) for row in c.execute("""SELECT j.id,j.title,f.permalink FROM facebook_receipts f JOIN jobs j
+        posts=[dict(id=row['id'],title=row['title'],permalink=row['permalink']) for row in c.execute("""SELECT j.id,j.title,j.project_id,f.permalink FROM facebook_receipts f JOIN jobs j
                 ON j.id=f.job_id AND j.revision=f.revision WHERE f.status='published' AND f.permalink IS NOT NULL""")]
+        allowed_ids={j['id'] for j in jobs}
+        posts=[post for post in posts if post['id'] in allowed_ids]
         return dict(members=result,posts=posts)
     if route=='team':
         return {'members':[dict(r) for r in c.execute("""SELECT email,role,email IN(SELECT email FROM locked_people) AS locked
                      FROM people ORDER BY role,email""")]}
+    if route=='access-audit':
+        return {'records':[dict(row) for row in c.execute('SELECT * FROM access_audit ORDER BY id DESC LIMIT 200')]}
     if route=='integrations':
         telegram=c.execute('SELECT channel,chat FROM native_reminder_target WHERE id=1').fetchone()
         facebook=load_settings(root,'facebook') if settings_path(root,'facebook').is_file() else {}

@@ -2,6 +2,7 @@ import re
 import secrets
 
 from workspace import ACTIVE, can_read, manages
+from access_policy import is_owner,is_manager
 from personal_ai import cipher
 
 MODES = {'work':'Thực hiện công việc','review':'Kiểm tra bản nộp','publish':'Chuẩn bị đăng bài'}
@@ -98,7 +99,7 @@ def available_resources(c,email,kind,task=None):
               WHERE resource.email=? OR EXISTS (
                   SELECT 1 FROM project_ai_grants grant_row JOIN people p ON p.email=grant_row.owner_email
                   WHERE grant_row.project_id=? AND grant_row.kind=? AND grant_row.item_id=resource.id
-                  AND grant_row.owner_email=resource.email AND p.role='lead'
+                  AND grant_row.owner_email=resource.email AND p.role IN ('lead','owner')
                   AND p.email NOT IN (SELECT email FROM locked_people)
               )
               ORDER BY shared,resource.name,resource.id""",(email,email,task['project_id'] if task else None,kind))
@@ -109,12 +110,13 @@ def available_resource(c,email,kind,item,task=None):
 
 
 def project_grant(c,person,project,kind,item,*,revoke=False):
-    if person['role']!='lead' or kind not in RESOURCE_TABLES:
+    if not is_manager(person) or kind not in RESOURCE_TABLES:
         return False
-    if not c.execute('SELECT 1 FROM projects WHERE id=?',(project,)).fetchone():
+    if not c.execute('SELECT 1 FROM projects WHERE id=?',(project,)).fetchone() or not manages(c,person,project):
         return False
     if revoke:
-        c.execute('DELETE FROM project_ai_grants WHERE project_id=? AND kind=? AND item_id=?',(project,kind,item))
+        c.execute('DELETE FROM project_ai_grants WHERE project_id=? AND kind=? AND item_id=? AND (owner_email=? OR ?)',
+                  (project,kind,item,person['email'],is_owner(person)))
     elif available_resource(c,person['email'],kind,item):
         c.execute('INSERT OR IGNORE INTO project_ai_grants VALUES (?,?,?,?)',(project,kind,item,person['email']))
     else:

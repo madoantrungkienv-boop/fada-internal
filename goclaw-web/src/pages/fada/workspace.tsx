@@ -62,6 +62,7 @@ function Result({text}:{text:string}) {
 }
 
 function Projects() {
+  const session=useFadaSession();
   type ResourceKind="agent"|"skill";
   type ProjectData={projects:Project[];members:Member[];grants:{project_id:number;email:string}[];
     resources:Record<ResourceKind,{id:string;name:string}[]>;
@@ -70,15 +71,15 @@ function Projects() {
   const action=useAction(reload);
   if(!data)return <Waiting error={error}/>;
   return <Shell title="Dự án"><Status action={action}/>
-    <Panel title="Tạo dự án"><Form path="/jobs/projects" action={action}>
+    {session?.owner&&<Panel title="Tạo dự án"><Form path="/jobs/projects" action={action}>
       <Field label="Tên dự án"><Input name="name" maxLength={100} required/></Field><Button name="action" value="create">Tạo dự án</Button>
-    </Form></Panel>
+    </Form></Panel>}
     {data.projects.map(p=><Panel key={p.id} title={p.name}>
-      <p className="text-sm text-muted-foreground">Quản lý dự án · {data.grants.filter(g=>g.project_id===p.id).map(g=>g.email).join(", ")||"Chưa có"}</p>
+      {session?.owner&&<><p className="text-sm text-muted-foreground">Quản lý dự án · {data.grants.filter(g=>g.project_id===p.id).map(g=>g.email).join(", ")||"Chưa có"}</p>
       <Form path="/jobs/projects" action={action}><input type="hidden" name="project" value={p.id}/>
         <Field label="Thành viên"><select name="member" className={selectStyle} required><option value="">Chọn thành viên</option>{data.members.map(m=><option key={m.email}>{m.email}</option>)}</select></Field>
         <div className="flex flex-wrap gap-2"><Button name="action" value="grant" disabled={action.busy}>Cấp quyền quản lý</Button><Button name="action" variant="outline" value="revoke" disabled={action.busy}>Thu hồi quyền</Button></div>
-      </Form>
+      </Form></>}
       <details className="space-y-3 rounded-md border p-3">
         <summary className="cursor-pointer font-medium">Agent và skill chia sẻ</summary>
         {(["agent","skill"] as const).map(kind=><Form key={kind} path="/jobs/projects" action={action}>
@@ -97,10 +98,10 @@ function Projects() {
             onClick={()=>void action.send("/jobs/projects",{project:String(p.id),resource:share.item_id,action:"revoke_"+share.kind})}>Thu hồi</Button>
         </div>)}
       </details>
-      <Form path="/jobs/projects" action={action}><input type="hidden" name="project" value={p.id}/>
+      {session?.owner&&<Form path="/jobs/projects" action={action}><input type="hidden" name="project" value={p.id}/>
         <Field label="ID chủ đề Telegram"><Input name="topic" defaultValue={p.topic??""} inputMode="numeric"/></Field><Button name="action" value="topic" variant="outline" disabled={action.busy}>Lưu chủ đề</Button>
-      </Form>
-      {p.native_team_id&&<Go to={"/teams/"+p.native_team_id}>Mở Agent Team liên kết</Go>}
+      </Form>}
+      {session?.owner&&p.native_team_id&&<Go to={"/teams/"+p.native_team_id}>Mở Agent Team liên kết</Go>}
     </Panel>)}
   </Shell>;
 }
@@ -113,16 +114,16 @@ function Members() {
   return <Shell title="Thành viên"><Status action={action}/>
     <Panel title="Mời thành viên"><Form path="/team" action={action}>
       <Field label="Email"><Input name="email" type="email" required/></Field>
-      <Field label="Vai trò"><select name="role" className={selectStyle}><option value="admin">Thành viên</option><option value="lead">Lead</option></select></Field>
+      <Field label="Vai trò"><select name="role" className={selectStyle}><option value="member">Thành viên</option><option value="lead">Lead</option></select></Field>
       <Button disabled={action.busy}>Tạo link dùng một lần</Button>
     </Form>{action.invite&&<Input aria-label="Link mời dùng một lần" readOnly value={action.invite} onFocus={event=>event.target.select()}/>}</Panel>
     <Panel title="Danh sách thành viên">{data.members.map(member=><div key={member.email} className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0">
-      <div className={cell}><p>{member.email}</p><p className="text-sm text-muted-foreground">{member.role==="lead"?"Lead":"Thành viên"}{member.locked?" · Đã khóa":""}</p></div>
+      <div className={cell}><p>{member.email}</p><p className="text-sm text-muted-foreground">{member.role==="owner"?"Owner":member.role==="lead"?"Lead":"Thành viên"}{member.locked?" · Đã khóa":""}</p></div>
       {session?.email!==member.email&&<Form path="/team" action={action}>
         <input type="hidden" name="email" value={member.email}/>
         <div className="flex flex-wrap gap-2">
           <Button disabled={action.busy} variant="outline" name="action" value={member.locked?"unlock":"lock"}>{member.locked?"Mở khóa":"Khóa tài khoản"}</Button>
-          <Button disabled={action.busy} variant="outline" name="action" value={member.role==="lead"?"demote":"promote"}>{member.role==="lead"?"Chuyển thành thành viên":"Cấp quyền Lead"}</Button>
+          {member.role!=="owner"&&<Button disabled={action.busy} variant="outline" name="action" value={member.role==="lead"?"demote":"promote"}>{member.role==="lead"?"Chuyển thành thành viên":"Cấp quyền Lead"}</Button>}
         </div>
       </Form>}
     </div>)}</Panel>

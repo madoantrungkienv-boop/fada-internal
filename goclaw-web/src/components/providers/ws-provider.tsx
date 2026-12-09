@@ -18,6 +18,7 @@ export function WsProvider({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token);
   const userId = useAuthStore((s) => s.userId);
   const senderID = useAuthStore((s) => s.senderID);
+  const fadaAuthenticated=useAuthStore((s)=>s.fadaAuthenticated);
 
   const wsRef = useRef<WsClient | null>(null);
 
@@ -88,6 +89,11 @@ export function WsProvider({ children }: { children: React.ReactNode }) {
     wsRef.current.onAuthFailure = () => {
       // Don't logout if authenticated via browser pairing (no token)
       const state = useAuthStore.getState();
+      if(state.fadaAuthenticated) {
+        state.logout();
+        window.location.assign("/join");
+        return;
+      }
       if (state.senderID && !state.token) return;
       state.logout();
     };
@@ -104,6 +110,11 @@ export function WsProvider({ children }: { children: React.ReactNode }) {
     client.onAuthFailure = () => {
       // Don't logout if authenticated via browser pairing (no token)
       const state = useAuthStore.getState();
+      if(state.fadaAuthenticated) {
+        state.logout();
+        window.location.assign("/join");
+        return;
+      }
       if (state.senderID && !state.token) return;
       state.logout();
     };
@@ -112,12 +123,12 @@ export function WsProvider({ children }: { children: React.ReactNode }) {
 
   // Auto-connect when credentials are available (token or sender_id), disconnect when not.
   useEffect(() => {
-    if ((token || senderID) && userId) {
+    if ((fadaAuthenticated || token || senderID) && userId) {
       ws.connect();
     } else {
       ws.disconnect();
     }
-  }, [token, userId, senderID, ws]);
+  }, [fadaAuthenticated, token, userId, senderID, ws]);
 
   const value = useMemo(() => ({ ws, http }), [ws, http]);
 
