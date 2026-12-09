@@ -54,7 +54,8 @@ def bind_resource(c,email,scope,provider,expected):
     with c:
         c.execute('BEGIN IMMEDIATE')
         check_connection(c,email,expected)
-        c.execute('INSERT OR IGNORE INTO personal_ai_resources(email,tenant_id,provider) VALUES (?,?,?)',
+        c.execute('''INSERT INTO personal_ai_resources(email,tenant_id,provider) VALUES (?,?,?)
+                     ON CONFLICT(email,provider) DO NOTHING''',
                   (email,scope.tenant_id,provider))
         row=c.execute('SELECT tenant_id,retired FROM personal_ai_resources WHERE email=? AND provider=?',(email,provider)).fetchone()
         if row['tenant_id']!=scope.tenant_id or row['retired']:
@@ -79,7 +80,8 @@ def rotate(c,email):
     tenant=configured_tenant_id()
     if tenant:
         c.execute('''INSERT INTO company_provider_revocations VALUES (?,?,?)
-                     ON CONFLICT(tenant_id,email) DO UPDATE SET generation=max(generation,excluded.generation)''',
+                     ON CONFLICT(tenant_id,email) DO UPDATE SET generation=excluded.generation
+                     WHERE company_provider_revocations.generation < excluded.generation''',
                   (tenant,email,epoch(c,email)+1))
     bump(c,email)
     retire(c,email)
@@ -87,7 +89,7 @@ def rotate(c,email):
 
 def cleanup_company(c,root,*,email=None):
     sql='SELECT * FROM company_provider_revocations'
-    rows=c.execute(sql+(' WHERE email=?' if email else '')+' ORDER BY rowid LIMIT 24',
+    rows=c.execute(sql+(' WHERE email=?' if email else '')+' ORDER BY tenant_id,email LIMIT 24',
                    (email,) if email else ()).fetchall()
     for row in rows:
         if not revoke_generation(root,gateway_port(),row['tenant_id'],row['email'],row['generation']):
@@ -112,7 +114,7 @@ def cleanup(c,root,*,email=None):
     """Retry without dropping pending work on a gateway error."""
     cleanup_company(c,root,email=email)
     sql='SELECT * FROM personal_ai_resources WHERE retired=1'
-    rows=c.execute(sql+(' AND email=?' if email else '')+' ORDER BY rowid LIMIT 24',(email,) if email else ()).fetchall()
+    rows=c.execute(sql+(' AND email=?' if email else '')+' ORDER BY email,provider LIMIT 24',(email,) if email else ()).fetchall()
     for row in rows:
         try:
             with resource_lock(root,row['email']):

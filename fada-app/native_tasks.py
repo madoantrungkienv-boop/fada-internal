@@ -1,10 +1,13 @@
 from contextlib import closing
 from portal import ORIGIN, ROOT, db
 from native_gateway import GatewayError, master
+from work_database import Database
 
 
 def sync(port):
     with closing(db()) as conn, conn:
+        if isinstance(conn, Database):
+            return
         jobs = conn.execute("""SELECT j.id,j.title,p.native_team_id FROM jobs j JOIN projects p ON p.id=j.project_id
                                WHERE p.native_team_id IS NOT NULL AND j.native_task_id IS NULL
                                AND j.status NOT IN ('Hoàn thành','Đã duyệt') LIMIT 15""").fetchall()

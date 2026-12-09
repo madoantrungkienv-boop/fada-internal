@@ -34,7 +34,7 @@ def latest(c,job,mode,email,agent_id=None):
     if agent_id:
         sql+=' AND r.agent_id=?'
         args.append(agent_id)
-    return c.execute(sql+' ORDER BY r.updated DESC,r.rowid DESC LIMIT 1',args).fetchone()
+    return c.execute(sql+' ORDER BY r.updated DESC,r.agent_id LIMIT 1',args).fetchone()
 
 
 def editable_draft(c,job,email):
@@ -78,7 +78,8 @@ def personal_channel(c,root,email,*,with_token=False):
 
 def save_channel(c,root,email,config):
     credential=cipher(root).encrypt(config['token'].encode())
-    c.execute('INSERT OR REPLACE INTO personal_publication_channels VALUES (?,?,?,?,?)',
+    c.execute('''INSERT INTO personal_publication_channels VALUES (?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET
+                 page_id=excluded.page_id,label=excluded.label,version=excluded.version,credential=excluded.credential''',
               (email,config['page_id'],config['label'],config['version'],credential))
     c.commit()
 
@@ -131,7 +132,8 @@ def project_grant(c,person,project,kind,item,*,revoke=False):
         c.execute('DELETE FROM project_ai_grants WHERE project_id=? AND kind=? AND item_id=? AND (owner_email=? OR ?)',
                   (project,kind,item,person['email'],is_owner(person)))
     elif available_resource(c,person['email'],kind,item):
-        c.execute('INSERT OR IGNORE INTO project_ai_grants VALUES (?,?,?,?)',(project,kind,item,person['email']))
+        c.execute('INSERT INTO project_ai_grants VALUES (?,?,?,?) ON CONFLICT(project_id,kind,item_id) DO NOTHING',
+                  (project,kind,item,person['email']))
     else:
         return False
     c.commit()

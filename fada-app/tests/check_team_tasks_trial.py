@@ -39,7 +39,7 @@ def create(port, lead):
     return headers['Location']
 
 
-def fixture(port, lead, member):
+def fixture(port, lead, member, links='trial-links.txt'):
     task = create(port, lead)
     request(port, task + '/attachments', 201, cookie=lead, upload=b'\x00\xff\x80\n')
     request(port, task, 303, cookie=member, form={'decision':'start'})
@@ -48,7 +48,7 @@ def fixture(port, lead, member):
     request(port, task, 303, cookie=member, form={'draft':'Bản nộp số 2', 'revision':1, 'assignment_version':0})
     with closing(portal.db()) as c:
         attachment = c.execute('SELECT id FROM attachments WHERE job_id=?',(task[5:],)).fetchone()[0]
-    (portal.ROOT/'trial-links.txt').write_text(f'{task}\n/attachment/{attachment}\n')
+    (portal.ROOT/links).write_text(f'{task}\n/attachment/{attachment}\n')
 
 
 def seed_auxiliary_records():
@@ -63,8 +63,8 @@ def seed_auxiliary_records():
         c.execute("INSERT INTO native_reminder_events (name,job_id,state) VALUES ('test-reminder',?,'unconfirmed')", (job,))
 
 
-def verify(port, lead, member, source):
-    task, attachment = (source/'trial-links.txt').read_text().splitlines()
+def verify(port, lead, member, source, links='trial-links.txt'):
+    task, attachment = (source/links).read_text().splitlines()
     other = login(port, B)
     request(port, '/jobs/board', 200, cookie=member)
     request(port, task, 404, cookie=other)
@@ -81,14 +81,14 @@ def verify(port, lead, member, source):
         notes = c.execute("SELECT note FROM job_history WHERE job_id=? AND event IN ('Chờ duyệt','Cần sửa') ORDER BY id",
                           (task[5:],)).fetchall()
         assert [note[0] for note in notes] == ['Bản nộp số 1', 'Sửa tiêu đề', 'Bản nộp số 2']
-    fixture(port, lead, member)
-    print('PASS restored Portal: legacy task/file URLs, role scope, two submissions, review, stale approval rejection and new task')
+    fixture(port, lead, member, 'rollback-links.txt')
+    print('PASS Portal: legacy task/file URLs, role scope, two submissions, review, stale approval rejection and new task')
     reassigned = create(port, lead)
     request(port, reassigned, 303, cookie=lead,
             form={'decision':'schedule','assignee':B,'due':'2030-08-02T10:00'})
     request(port, reassigned, 404, cookie=member)
     request(port, reassigned, 303, cookie=other, form={'decision':'start'})
-    print('PASS restored Portal: reassign, change deadline and revoke former assignee access')
+    print('PASS Portal: reassign, change deadline and revoke former assignee access')
 
 
 if __name__ == '__main__':
@@ -107,6 +107,8 @@ if __name__ == '__main__':
                 seed_auxiliary_records()
             elif action == 'verify':
                 verify(port, lead, member, Path(sys.argv[2]))
+            elif action == 'verify-rollback':
+                verify(port, lead, member, Path(sys.argv[2]), 'rollback-links.txt')
             else:
                 raise ValueError(action)
         finally:

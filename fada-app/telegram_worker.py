@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 from portal import ROOT, ORIGIN, db, esc, initialize
 from integrations import load_settings, settings_path, telegram
 from workspace import ACTIVE, VN, deadline
+from work_database import Database
 
 
 def events(job, now):
@@ -81,11 +82,12 @@ def run(now, config, send=send_telegram):
     if chat >= 0:
         raise ValueError('Expected a Telegram group ID')
     with closing(db()) as conn, conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS telegram_receipts (
-          event_key TEXT PRIMARY KEY, status TEXT NOT NULL, updated INTEGER NOT NULL, message_id INTEGER
-        )""")
-        if 'message_id' not in {r['name'] for r in conn.execute('PRAGMA table_info(telegram_receipts)')}:
-            conn.execute('ALTER TABLE telegram_receipts ADD COLUMN message_id INTEGER')
+        if not isinstance(conn, Database):
+            conn.execute("""CREATE TABLE IF NOT EXISTS telegram_receipts (
+              event_key TEXT PRIMARY KEY, status TEXT NOT NULL, updated INTEGER NOT NULL, message_id INTEGER
+            )""")
+            if 'message_id' not in {r['name'] for r in conn.execute('PRAGMA table_info(telegram_receipts)')}:
+                conn.execute('ALTER TABLE telegram_receipts ADD COLUMN message_id INTEGER')
         conn.execute("UPDATE telegram_receipts SET status='delivery_unconfirmed' WHERE status='sending' AND updated<?",
                      (int(time.time())-300,))
         conn.commit()

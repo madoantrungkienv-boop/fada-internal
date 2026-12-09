@@ -58,9 +58,12 @@ def execute(c,root,email,agent,request,*,job=None,mode="work",skill=None,context
                 skill and not pipeline.available_resource(c,email,'skill',skill['id'],current)):
             raise pipeline.StaleRun()
         run_key=(job['id'],job['revision'],mode,email,agent['id'])
-        c.execute('INSERT OR REPLACE INTO task_ai_results VALUES (?,?,?,?,?,?,?,?,unixepoch())',
+        c.execute('''INSERT INTO task_ai_results VALUES (?,?,?,?,?,?,?,?,unixepoch())
+                     ON CONFLICT(job_id,revision,mode,email,agent_id) DO UPDATE SET
+                     skill_id=excluded.skill_id,output=excluded.output,tokens=excluded.tokens,updated=excluded.updated''',
                   (*run_key,skill['id'] if skill else None,output,tokens))
-        c.execute('INSERT OR REPLACE INTO task_ai_assignment_versions VALUES (?,?,?,?,?,?)',
+        c.execute('''INSERT INTO task_ai_assignment_versions VALUES (?,?,?,?,?,?)
+                     ON CONFLICT(job_id,revision,mode,email,agent_id) DO UPDATE SET assignment_version=excluded.assignment_version''',
                   (*run_key,job['assignment_version']))
     else:
         c.execute('UPDATE personal_agents SET last_output=?,updated=unixepoch() WHERE id=? AND email=?',

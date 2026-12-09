@@ -56,10 +56,10 @@ def publish(database, job, config, request=graph, attachment=None, *, actor=None
         if required is not None:
             params+=(required,)
         claimed = c.execute("""
-          INSERT OR IGNORE INTO facebook_receipts(job_id,revision,page_id,status,asset_id,kind)
+          INSERT INTO facebook_receipts(job_id,revision,page_id,status,asset_id,kind)
           SELECT id,revision,?,'sending',?,? FROM jobs
           WHERE id=? AND revision=? AND status='Đã duyệt' AND draft=?
-        """+guard,params).rowcount
+        """+guard+' ON CONFLICT(job_id,revision) DO NOTHING',params).rowcount
         prior = c.execute('SELECT * FROM facebook_receipts WHERE job_id=? AND revision=?',
                           (job['id'],job['revision'])).fetchone()
     if not prior or prior['page_id'] != page or prior['asset_id'] != asset:

@@ -97,7 +97,7 @@ def send_pending(conn, binding, now, gateway):
         text=message(row,kind,reference)
         recipient=f'{chat}:topic:{topic}' if topic else chat
         claimed=conn.execute("""
-            INSERT OR IGNORE INTO native_reminder_events
+            INSERT INTO native_reminder_events
                 (name,state,reference,job_id,channel,chat,topic,created)
             SELECT ?,'submitting',?,?,?,?,?,?
             WHERE EXISTS (
@@ -108,6 +108,7 @@ def send_pending(conn, binding, now, gateway):
                   AND t.channel=? AND t.chat=?
                   AND j.assignee NOT IN (SELECT email FROM locked_people)
             )
+            ON CONFLICT DO NOTHING
         """,(name,reference,row['id'],channel,chat,topic,int(now.timestamp()),
              row['id'],row['status'],row['assignee'],row['due'],row['schedule_version'],topic,channel,chat))
         conn.commit()
