@@ -99,7 +99,7 @@ func (h fadaWorkHandler) listSkills(w http.ResponseWriter, r *http.Request, user
 	}
 	items := []fadaResource{}
 	for _, skill := range skills {
-		if skill.Enabled && skill.Status == "active" {
+		if h.personal.work.availableTaskSkill(ctx, skill.Slug) {
 			items = append(items, fadaResource{ID: skill.Slug, Name: skill.Name})
 		}
 	}
@@ -125,7 +125,7 @@ func (h fadaWorkHandler) run(w http.ResponseWriter, r *http.Request, user fadaWo
 	ctx := user.runtimeContext(r.Context())
 	work := h.personal.work
 	agent, err := work.selectAgent(ctx, input.Agent)
-	if err != nil || !work.skillAllowed(ctx, input.Agent, input.Skill) {
+	if err != nil || !work.taskSkillAllowed(ctx, input.Agent, input.Skill) {
 		fadaWorkError(w, http.StatusForbidden, "resource_unavailable")
 		return
 	}
@@ -144,7 +144,7 @@ func (h fadaWorkHandler) run(w http.ResponseWriter, r *http.Request, user fadaWo
 			return false
 		}
 		_, err = work.selectAgent(ctx, input.Agent)
-		return err == nil && work.skillAllowed(ctx, input.Agent, input.Skill)
+		return err == nil && work.taskSkillAllowed(ctx, input.Agent, input.Skill)
 	}
 	provider, recheck, err := providerresolve.NewFadaPersonalProvider(ctx, h.personal.personal, authorize,
 		ref.ID, ref.Generation, strings.TrimSpace(input.Model), false)
@@ -161,4 +161,13 @@ func (h fadaWorkHandler) run(w http.ResponseWriter, r *http.Request, user fadaWo
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"content": result.Content})
+}
+
+func (f *fadaWorkRuntime) availableTaskSkill(ctx context.Context, slug string) bool {
+	entry, ok := f.skills.GetSkill(ctx, slug)
+	return ok && entry.Slug == slug && entry.Enabled && entry.Status == "active"
+}
+
+func (f *fadaWorkRuntime) taskSkillAllowed(ctx context.Context, agentID uuid.UUID, slug string) bool {
+	return slug == "" || (f.availableTaskSkill(ctx, slug) && f.skillAllowed(ctx, agentID, slug))
 }

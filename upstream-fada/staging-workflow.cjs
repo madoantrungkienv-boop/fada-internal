@@ -40,6 +40,122 @@ async function request(path, key, status, method = 'GET', body, user = 'system',
   return value;
 }
 
+async function stagingPairing(owner, tenant, account, other, lead) {
+  const memberSocket = new WebSocket('ws://127.0.0.1:14701/ws');
+  const open = socket => new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', reject, { once: true });
+  });
+  const root = '/v1/fada-work';
+  const headers = { 'X-GoClaw-User-Id': other.user, 'Content-Type': 'application/json' };
+  const pending = await open(memberSocket).then(() =>
+    rpc(memberSocket, 'connect', { user_id: account.user, protocolVersion: 3 }));
+  assert.equal(pending.status, 'pending_pairing');
+
+  await rpc(owner, 'connect', { token, user_id: 'system', tenant_id: tenant.id, protocolVersion: 3 });
+  const { paired } = await rpc(owner, 'device.pair.approve', { code: pending.pairing_code });
+  assert.notEqual(paired.sender_id, pending.sender_id);
+  const status = await rpc(memberSocket, 'browser.pairing.status', { sender_id: pending.sender_id });
+  assert.equal(status.status, 'approved');
+  const session = await rpc(memberSocket, 'connect', {
+    user_id: account.user, sender_id: pending.sender_id, protocolVersion: 3,
+  });
+  assert.equal(session.tenant_id, tenant.id);
+  assert.equal(session.role, 'operator');
+
+  async function pairedRequest(path, expected, method = 'GET', body, sender = pending.sender_id) {
+    const res = await fetch(base + path, {
+      method, headers: { ...headers, 'X-GoClaw-Sender-Id': sender },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = await res.json();
+    assert.equal(res.status, expected, method + ' ' + path + ': ' + (json.error?.message ?? json.error ?? ''));
+    return json;
+  }
+  let agent;
+  try {
+    await pairedRequest(root, 403, 'GET', undefined, paired.sender_id);
+    assert.equal((await pairedRequest(root, 200)).lead, false);
+    const suffix = randomBytes(5).toString('hex');
+    agent = await pairedRequest('/v1/agents', 201, 'POST', {
+      agent_key: 'paired-fixture-' + suffix, display_name: 'Member native agent',
+      agent_description: 'Return a short staging draft.', model: 'gpt-4.1-mini',
+      provider: 'fada-task-personal', summon: false,
+    });
+    assert.equal(agent.owner_id, account.user);
+    assert.equal(agent.provider, 'fada-task-personal');
+
+    if (process.env.FADA_TEST_SKILL_ZIP) {
+      const file = require('node:fs').readFileSync(process.env.FADA_TEST_SKILL_ZIP);
+      const body = new FormData();
+      body.set('file', new Blob([file], { type: 'application/zip' }), 'skill.zip');
+      const uploaded = await fetch(base + '/v1/skills/upload', {
+        method: 'POST', headers: { 'X-GoClaw-Sender-Id': pending.sender_id, 'X-GoClaw-User-Id': other.user }, body,
+      });
+      const skill = await uploaded.json();
+      assert.ok(uploaded.ok, 'Skill upload returned HTTP ' + uploaded.status);
+      const available = await pairedRequest(root + '/skills?agent=' + agent.id, 200);
+      assert.ok(available.some(item => item.id === skill.slug), 'Owned skill is available in the task picker');
+      await request(root + '/skills?agent=' + agent.id, other.key, 404);
+      if (process.env.FADA_MOCK_PROVIDER === '1') {
+        const task = await request(root, lead.key, 201, 'POST', {
+          subject: 'Staging AI handoff ' + randomUUID(), brief: 'FADA_STAGE_BRIEF',
+          assignee: account.user, due_at: '2027-01-01T08:00:00Z',
+        });
+        const path = root + '/' + task.id;
+        await pairedRequest(path, 200, 'POST', { action: 'accept', revision: 1 });
+        await pairedRequest(root + '/model', 200, 'PUT', {
+          kind: 'openai', credential: 'fada-local-simulator-fixture',
+        });
+        const input = { agent: agent.id, skill: skill.slug, model: 'gpt-4.1-mini', revision: 2 };
+        const draft = await pairedRequest(path + '/run', 200, 'POST', input);
+        assert.equal(draft.content, 'FADA_STAGE_DRAFT');
+        await pairedRequest(root + '/model', 200, 'DELETE');
+        await pairedRequest(path + '/run', 409, 'POST', input);
+        await pairedRequest(path, 200, 'POST', { action: 'submit', revision: 2, content: draft.content });
+        await request(path, lead.key, 200, 'POST', { action: 'approve', revision: 3 });
+        console.log('PASS paired Member task runs own Agent and Skill with personal model simulator, revokes and submits draft');
+      }
+    }
+
+    await rpc(owner, 'device.pair.revoke', { senderId: paired.sender_id, channel: 'browser' });
+    await pairedRequest(root, 403);
+    await assert.rejects(rpc(memberSocket, 'status', {}));
+    console.log('PASS native browser pairing, HTTP/WS identity binding, revocation and native Member resource creation');
+    if (process.env.FADA_TEST_BROWSER) {
+      const { chromium } = require(process.env.FADA_PLAYWRIGHT || 'playwright');
+      const browser = await chromium.launch({ executablePath: process.env.FADA_TEST_BROWSER });
+      try {
+        const page = await browser.newPage({ locale: 'en-US' });
+        await page.goto(base + '/login');
+        await page.getByRole('button', { name: 'Pairing', exact: true }).click();
+        await page.locator('#pairingUserId').fill(account.user);
+        await page.getByRole('button', { name: 'Request Access' }).click();
+        const codeLocator = page.locator('code').filter({ hasText: 'goclaw pairing approve' });
+        await codeLocator.waitFor();
+        const code = (await codeLocator.innerText()).trim().split(/\s+/).at(-1);
+        const approved = await rpc(owner, 'device.pair.approve', { code });
+        await page.waitForURL('**/setup', { timeout: 20000 });
+        await page.getByRole('combobox').first().click();
+        await page.getByRole('option', { name: /openrouter/i }).waitFor();
+        await page.keyboard.press('Escape');
+        page.once('dialog', dialog => dialog.accept());
+        await page.getByText('Skip setup and go to dashboard', { exact: true }).click();
+        await page.getByRole('link', { name: 'Công việc Fada' }).click();
+        await page.getByRole('heading', { name: 'Việc của tôi' }).waitFor();
+        await rpc(owner, 'device.pair.revoke', { senderId: approved.paired.sender_id, channel: 'browser' });
+        console.log('PASS Member signs in with native Pairing UI and enters Fada work in the same session');
+      } finally {
+        await browser.close();
+      }
+    }
+
+  } finally {
+    if (agent) await request('/v1/agents/' + agent.id, token, 200, 'DELETE', undefined, 'system', tenant.id);
+    memberSocket.close();
+  }
+}
+
 async function browserFlow(lead, member, subject) {
   const { chromium } = require(process.env.FADA_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath: process.env.FADA_TEST_BROWSER });
@@ -174,6 +290,7 @@ async function main() {
     assert.equal((await request(root + '/model', member.key, 200)).connected, false);
     console.log('PASS person-scoped model connection state and revocation without model traffic');
     if (process.env.FADA_TEST_BROWSER) await browserFlow(lead, member, 'Browser staging ' + randomUUID());
+    if (process.env.FADA_TEST_PAIRING) await stagingPairing(socket, tenant, member, other, lead);
   } finally {
     if (tenant) {
       await rpc(socket, 'connect', { token, user_id: 'system', tenant_id: tenant.id, protocolVersion: 3 });

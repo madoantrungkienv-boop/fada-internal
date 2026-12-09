@@ -89,22 +89,22 @@ func (h fadaWorkHandler) identity(r *http.Request) (fadaWorkUser, bool) {
 	if pkgGatewayToken != "" && auth.Role == permissions.RoleOwner && tokenMatch(extractBearerToken(r), pkgGatewayToken) {
 		return fadaWorkUser{id: extractUserID(r), tenant: company.ID, lead: true}, true
 	}
-	if auth.KeyData == nil || auth.KeyData.OwnerID == "" || auth.TenantID != company.ID ||
-		!permissions.HasMinRole(auth.Role, permissions.RoleOperator) {
+	ownerID := auth.PairedUserID
+	if ownerID == "" {
+		var ok bool
+		ownerID, ok = h.apiKeyOwner(ctx, auth, company.ID)
+		if !ok {
+			return fadaWorkUser{}, false
+		}
+	}
+	if auth.TenantID != company.ID {
 		return fadaWorkUser{}, false
 	}
-	key, err := h.keys.Get(ctx, auth.KeyData.ID)
-	if err != nil || key == nil || key.TenantID != company.ID || key.OwnerID != auth.KeyData.OwnerID ||
-		key.Revoked || key.KeyHash != auth.KeyData.KeyHash ||
-		(key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now())) ||
-		!slices.Equal(key.Scopes, auth.KeyData.Scopes) {
-		return fadaWorkUser{}, false
-	}
-	role, err := h.tenants.GetUserRole(ctx, company.ID, key.OwnerID)
+	role, err := h.tenants.GetUserRole(ctx, company.ID, ownerID)
 	if err != nil {
 		return fadaWorkUser{}, false
 	}
-	user := fadaWorkUser{id: key.OwnerID, tenant: company.ID}
+	user := fadaWorkUser{id: ownerID, tenant: company.ID}
 	switch role {
 	case store.TenantRoleOwner, store.TenantRoleAdmin:
 		user.lead = true
@@ -113,6 +113,21 @@ func (h fadaWorkHandler) identity(r *http.Request) (fadaWorkUser, bool) {
 		return fadaWorkUser{}, false
 	}
 	return user, true
+}
+
+func (h fadaWorkHandler) apiKeyOwner(ctx context.Context, auth authResult, tenant uuid.UUID) (string, bool) {
+	if auth.KeyData == nil || auth.KeyData.OwnerID == "" || auth.TenantID != tenant ||
+		!permissions.HasMinRole(auth.Role, permissions.RoleOperator) {
+		return "", false
+	}
+	key, err := h.keys.Get(ctx, auth.KeyData.ID)
+	if err != nil || key == nil || key.TenantID != tenant || key.OwnerID != auth.KeyData.OwnerID ||
+		key.Revoked || key.KeyHash != auth.KeyData.KeyHash ||
+		(key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now())) ||
+		!slices.Equal(key.Scopes, auth.KeyData.Scopes) {
+		return "", false
+	}
+	return key.OwnerID, true
 }
 
 const fadaWorkColumns = "id, subject, brief, assignee, due_at, status, revision"
