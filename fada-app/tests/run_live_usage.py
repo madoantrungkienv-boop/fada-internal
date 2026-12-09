@@ -1,5 +1,6 @@
 """Run one live completion per designated staging member after explicit approval."""
 from contextlib import closing
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from http.client import HTTPConnection
@@ -11,6 +12,7 @@ import hmac
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import portal
@@ -49,13 +51,50 @@ def provider_totals(credentials):
     return amounts
 
 
+@contextmanager
+def exclusive_run(root):
+    from fcntl import LOCK_EX, LOCK_NB, flock
+
+    with (root/'.live-usage.lock').open('ab') as lock:
+        try:
+            flock(lock,LOCK_EX|LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit('A live usage check is already running') from None
+        yield
+
+
+def wait_for_members(seconds):
+    deadline=time.monotonic()+seconds
+    while True:
+        with closing(portal.db()) as db:
+            qualified={email for email, in db.execute('''
+                SELECT c.email FROM ai_connections c JOIN people p USING(email)
+                WHERE p.role='member' AND p.email NOT IN (SELECT email FROM locked_people)
+            ''')}
+        missing=[label for label,(email,_) in MEMBERS.items() if email not in qualified]
+        if not missing:
+            return
+        if time.monotonic()>=deadline:
+            raise SystemExit('No model called. Awaiting saved credentials: '+', '.join(missing))
+        time.sleep(min(5,max(0,deadline-time.monotonic())))
+
+
 if __name__=='__main__':
-    if '--run' not in sys.argv:
-        raise SystemExit('Use --run after the two staging members have connected')
+    import argparse
+
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--run',action='store_true',required=True)
+    parser.add_argument('--wait-seconds',type=int,default=0)
+    args=parser.parse_args()
+    if not 0<=args.wait_seconds<=900:
+        parser.error('--wait-seconds must be between 0 and 900')
     root=portal.ROOT.resolve()
     if not root.parent.name.startswith('pr2-usage.') or root.name!='fixture':
         raise SystemExit('This test runs only in the isolated PR2 fixture')
-    with closing(portal.db()) as db:
+    with exclusive_run(root),closing(portal.db()) as db:
+        if args.wait_seconds:
+            print(json.dumps({'phase':'waiting','utc':utc(),'wait_seconds':args.wait_seconds}),flush=True)
+        wait_for_members(args.wait_seconds)
         credentials={}
         agents={}
         for label,(email,task) in MEMBERS.items():
@@ -91,7 +130,8 @@ if __name__=='__main__':
             status,_=post('/job/'+task,{'decision':'start'},cookie)
             if status!=200:
                 raise SystemExit(f'Member {role} could not accept the staging task')
-            marker.write_text(utc())
+            with marker.open('x') as file:
+                file.write(utc())
             status,_=post('/ai/agents/'+agents[role],{'action':'run','task':task,'mode':'work'},cookie)
             results[role]=status
             print(json.dumps({'member':role,'provider':credentials[role][0],'portal_status':status}),flush=True)
