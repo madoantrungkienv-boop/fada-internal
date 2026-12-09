@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,7 @@ interface TaskEvent {
 
 interface Board {
   lead: boolean;
+  manage_accounts: boolean;
   items: Task[];
   members: { user_id: string; display_name?: string }[];
 }
@@ -120,7 +122,9 @@ export function FadaWorkBoard() {
   const task = detail?.item;
   return (
     <main className="space-y-4 p-4 sm:p-6">
-      <PageHeader title={board && !board.lead ? "Việc của tôi" : "Công việc Fada"} />
+      <PageHeader title={board && !board.lead ? "Việc của tôi" : "Công việc Fada"} actions={board?.manage_accounts && (
+        <Button asChild variant="outline"><Link to="/fada/accounts">Thành viên</Link></Button>
+      )} />
       {notice && <p role="alert" className="text-sm text-destructive">{notice}</p>}
       {!board && !notice && <p role="status">Đang tải công việc…</p>}
       {board && !task && <>

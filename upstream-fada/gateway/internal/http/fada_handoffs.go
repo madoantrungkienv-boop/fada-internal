@@ -17,9 +17,10 @@ import (
 )
 
 type fadaWorkUser struct {
-	id     string
-	tenant uuid.UUID
-	lead   bool
+	id             string
+	tenant         uuid.UUID
+	lead           bool
+	manageAccounts bool
 }
 
 type fadaWorkItem struct {
@@ -58,6 +59,7 @@ func RegisterFadaWork(mux *http.ServeMux, db *sql.DB, tenants store.TenantStore,
 	mux.HandleFunc("GET "+base+"/{id}", h.protect(h.detail))
 	mux.HandleFunc("POST "+base+"/{id}", h.protect(h.transition))
 	h.registerAI(mux, base)
+	h.registerAccounts(mux, base)
 }
 
 func fadaWorkError(w http.ResponseWriter, status int, code string) {
@@ -87,7 +89,7 @@ func (h fadaWorkHandler) identity(r *http.Request) (fadaWorkUser, bool) {
 		return fadaWorkUser{}, false
 	}
 	if pkgGatewayToken != "" && auth.Role == permissions.RoleOwner && tokenMatch(extractBearerToken(r), pkgGatewayToken) {
-		return fadaWorkUser{id: extractUserID(r), tenant: company.ID, lead: true}, true
+		return fadaWorkUser{id: extractUserID(r), tenant: company.ID, lead: true, manageAccounts: true}, true
 	}
 	ownerID := auth.PairedUserID
 	if ownerID == "" {
@@ -106,7 +108,10 @@ func (h fadaWorkHandler) identity(r *http.Request) (fadaWorkUser, bool) {
 	}
 	user := fadaWorkUser{id: ownerID, tenant: company.ID}
 	switch role {
-	case store.TenantRoleOwner, store.TenantRoleAdmin:
+	case store.TenantRoleOwner:
+		user.lead = true
+		user.manageAccounts = auth.PairedUserID != ""
+	case store.TenantRoleAdmin:
 		user.lead = true
 	case store.TenantRoleOperator, store.TenantRoleMember:
 	default:
@@ -174,7 +179,7 @@ func (h fadaWorkHandler) board(w http.ResponseWriter, r *http.Request, user fada
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "lead": user.lead, "members": members})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "lead": user.lead, "manage_accounts": user.manageAccounts, "members": members})
 }
 
 func fadaWorkBody(w http.ResponseWriter, r *http.Request, dest any) bool {

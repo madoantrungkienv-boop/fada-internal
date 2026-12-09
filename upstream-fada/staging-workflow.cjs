@@ -152,6 +152,64 @@ async function stagingPairing(owner, tenant, account, other, lead) {
   }
 }
 
+async function accountsFlow(socket, tenant, lead, member, owner) {
+  const accounts = '/v1/fada-work/accounts';
+  await request(accounts, lead.key, 403);
+  await request(accounts, member.key, 403, 'POST', { display_name: 'unavailable', role: 'admin' });
+  await request(accounts, owner.key, 403);
+
+  const browser = new WebSocket('ws://127.0.0.1:14701/ws');
+  await new Promise((resolve, reject) => {
+    browser.addEventListener('open', resolve, { once: true });
+    browser.addEventListener('error', reject, { once: true });
+  });
+  const pending = await rpc(browser, 'connect', { user_id: owner.user, protocolVersion: 3 });
+  await rpc(socket, 'connect', { token, user_id: 'system', tenant_id: tenant.id, protocolVersion: 3 });
+  const { paired } = await rpc(socket, 'device.pair.approve', { code: pending.pairing_code });
+  let created;
+  let memberBrowser;
+  async function ownerRequest(path, code, method = 'GET', body) {
+    const res = await fetch(base + path, {
+      method, headers: { 'X-GoClaw-Sender-Id': pending.sender_id, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await res.json();
+    assert.equal(res.status, code, method + ' ' + path + ': ' + (data.error ?? ''));
+    return data;
+  }
+  try {
+    assert.equal((await ownerRequest('/v1/fada-work', 200)).manage_accounts, true);
+    await ownerRequest(accounts, 400, 'POST', { display_name: 'Forbidden owner', role: 'owner' });
+    created = await ownerRequest(accounts, 201, 'POST', { display_name: 'Staging account', role: 'member' });
+    await ownerRequest(accounts + '/' + created.user_id, 400, 'PATCH', { role: 'owner' });
+    await ownerRequest(accounts + '/' + created.user_id, 200, 'PATCH', { role: 'admin' });
+    assert.equal((await ownerRequest(accounts, 200)).accounts.find(a => a.user_id === created.user_id).role, 'admin');
+    await ownerRequest(accounts + '/' + created.user_id, 200, 'PATCH', { role: 'member' });
+
+    memberBrowser = new WebSocket('ws://127.0.0.1:14701/ws');
+    await new Promise((resolve, reject) => {
+      memberBrowser.addEventListener('open', resolve, { once: true });
+      memberBrowser.addEventListener('error', reject, { once: true });
+    });
+    const pair = await rpc(memberBrowser, 'connect', { user_id: created.user_id, protocolVersion: 3 });
+    assert.ok((await ownerRequest(accounts, 200)).pending.includes(created.user_id));
+    await ownerRequest(accounts + '/pairing', 404, 'POST', { user_id: member.user, code: pair.pairing_code });
+    await ownerRequest(accounts + '/pairing', 200, 'POST', { user_id: created.user_id, code: pair.pairing_code });
+    assert.equal((await rpc(memberBrowser, 'browser.pairing.status', { sender_id: pair.sender_id })).status, 'approved');
+    const login = await rpc(memberBrowser, 'connect', {
+      sender_id: pair.sender_id, user_id: created.user_id, protocolVersion: 3,
+    });
+    assert.equal(login.user_id, created.user_id);
+    assert.equal(login.role, 'operator');
+    console.log('PASS Fada Owner can create and promote/demote accounts and approve exact member pairing; Admin and Member cannot manage accounts');
+  } finally {
+    memberBrowser?.close();
+    browser.close();
+    if (created) await rpc(socket, 'tenants.users.remove', { tenant_id: tenant.id, user_id: created.user_id });
+    await rpc(socket, 'device.pair.revoke', { senderId: paired.sender_id, channel: 'browser' });
+  }
+}
+
 async function browserFlow(lead, member, subject) {
   const { chromium } = require(process.env.FADA_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch({ executablePath: process.env.FADA_TEST_BROWSER });
@@ -283,6 +341,7 @@ async function main() {
     console.log('PASS person-scoped model connection state and revocation without model traffic');
     if (process.env.FADA_TEST_BROWSER) await browserFlow(lead, member, 'Browser staging ' + randomUUID());
     if (process.env.FADA_TEST_PAIRING) await stagingPairing(socket, tenant, member, other, lead);
+    if (process.env.FADA_TEST_ACCOUNTS) await accountsFlow(socket, tenant, lead, member, await account('owner'));
   } finally {
     if (tenant) {
       await rpc(socket, 'connect', { token, user_id: 'system', tenant_id: tenant.id, protocolVersion: 3 });

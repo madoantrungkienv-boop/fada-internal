@@ -249,9 +249,16 @@ import { Card, CardContent } from "@/components/ui/card";
     wire_resource_creation(gateway, web)
     module = web / "pages/fada-work"
     module.mkdir()
-    for component in ("work-board.tsx", "task-ai.tsx", "personal-model-form.tsx"):
+    for component in ("work-board.tsx", "task-ai.tsx", "personal-model-form.tsx", "accounts-page.tsx"):
         copyfile(Path(__file__).with_name(component), module / component)
     routes = web / "routes.tsx"
+    insert(
+        routes,
+        "const TeamsPage = lazyWithRetry(() =>",
+        'const FadaAccountsPage = lazyWithRetry(() =>\n'
+        '  import("@/pages/fada-work/accounts-page").then((m) => ({ default: m.FadaAccountsPage })),\n'
+        ');\n',
+    )
     insert(
         routes,
         "const TeamsPage = lazyWithRetry(() =>",
@@ -263,6 +270,11 @@ import { Card, CardContent } from "@/components/ui/card";
         routes,
         '          <Route path={ROUTES.TEAMS} element={<TeamsPage key="list" />} />',
         '          <Route path="/fada/work" element={<FadaWorkBoard />} />\n',
+    )
+    insert(
+        routes,
+        '          <Route path="/fada/work" element={<FadaWorkBoard />} />',
+        '          <Route path="/fada/accounts" element={<FadaAccountsPage />} />\n',
     )
     insert(
         web / "components/layout/sidebar.tsx",
