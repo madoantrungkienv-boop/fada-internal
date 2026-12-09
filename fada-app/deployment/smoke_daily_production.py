@@ -38,10 +38,11 @@ with closing(portal.db()) as conn, conn:
 try:
     code = urlsplit(portal.invite(address)).fragment
     _, headers = request('/join',fields={'key':code},status=303)
-    assert headers['Location'] == '/work'
+    assert headers['Location'] == '/'
     setting = headers['Set-Cookie']
     assert '; Secure;' in setting and '; HttpOnly;' in setting
     cookie = setting.split(';',1)[0]
+    assert request('/',cookie=cookie,status=303)[1]['Location'] == '/work'
     work = request('/work',cookie=cookie)[0]
     asset = re.search(rb'/fada-ui/assets/index-[\w-]+\.js',work)
     assert asset
