@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
+import re
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import hmac
@@ -14,7 +15,8 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import portal
 
-MEMBERS={'A':('member-a@p2.test','a'*32),'B':('member-b@p2.test','b'*32)}
+MEMBERS={label:(email,os.environ.get('FADA_USAGE_TASK_'+label,label.lower()*32))
+         for label,email in (('A','member-a@p2.test'),('B','member-b@p2.test'))}
 LEAD='lead-usage@p2.test'
 ORIGIN='http://localhost:14635'
 
@@ -57,10 +59,14 @@ if __name__=='__main__':
         credentials={}
         agents={}
         for label,(email,task) in MEMBERS.items():
+            assert re.fullmatch(r'[0-9a-f]{32}',task)
+            job=db.execute('SELECT assignee,status FROM jobs WHERE id=?',(task,)).fetchone()
             profile=db.execute('SELECT provider,credential FROM ai_connections WHERE email=?',(email,)).fetchone()
             agent=db.execute('SELECT id FROM personal_agents WHERE email=?',(email,)).fetchone()
             if not profile or not agent:
                 raise SystemExit(f'Member {label} must connect a credential first')
+            if not job or job['assignee']!=email or job['status'] not in ('Đã giao','Đang làm'):
+                raise SystemExit(f'Member {label} requires an active assigned test task')
             credentials[label]=profile['provider'],portal.cipher(root).decrypt(profile['credential']).decode()
             agents[label]=agent['id']
         if hmac.compare_digest(credentials['A'][1],credentials['B'][1]):
