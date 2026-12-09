@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from urllib.error import HTTPError
 from uuid import UUID
 
-from access_policy import MEMBER
+from access_policy import MEMBER, ROLES
 from native_gateway import access, http, identity
 
 
@@ -70,9 +70,10 @@ class TenantDirectory:
                 raise TenantProvisionError('Gateway membership could not be verified')
 
 
-def active_member(c, email):
-    return c.execute("""SELECT 1 FROM people WHERE email=? AND role=?
-                        AND email NOT IN (SELECT email FROM locked_people)""",(email,MEMBER)).fetchone()
+def active_actor(c, email, roles):
+    actor=c.execute("""SELECT role FROM people WHERE email=?
+                       AND email NOT IN (SELECT email FROM locked_people)""",(email,)).fetchone()
+    return actor is not None and actor['role'] in roles
 
 
 def private_id(value):
@@ -89,9 +90,9 @@ def validate(details, gateway_user, slug):
     return PersonalTenant(gateway_user,tenant_id,slug)
 
 
-def provision(c, directory, email):
+def provision(c, directory, email, *, roles=(MEMBER,)):
     """Run outside a caller transaction. Only store a verified native tenant."""
-    if c.in_transaction or not active_member(c,email):
+    if c.in_transaction or not active_actor(c,email,roles):
         raise TenantProvisionError('An active Fada member is required')
     user = identity(email)
     slug = 'personal-' + user
@@ -112,7 +113,7 @@ def provision(c, directory, email):
         raise TenantProvisionError('Could not provision a private GoClaw tenant') from error
     with c:
         c.execute('BEGIN IMMEDIATE')
-        if not active_member(c,email):
+        if not active_actor(c,email,roles):
             raise TenantProvisionError('Fada member access changed during provisioning')
         c.execute('''INSERT INTO personal_ai_tenants(email,gateway_user,tenant_id,slug)
                      VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING''',
@@ -121,3 +122,7 @@ def provision(c, directory, email):
         if tuple(saved) != (scope.gateway_user,scope.tenant_id,scope.slug):
             raise TenantProvisionError('Concurrent personal tenant mapping does not match')
     return scope
+
+
+def provision_actor(c,directory,email):
+    return provision(c,directory,email,roles=ROLES)

@@ -118,7 +118,10 @@ def data(c,person,route,query,root):
         return pipeline.personal_channel(c,root,email) or {}
     if route=='connection':
         row=c.execute('SELECT model,notes,provider FROM ai_connections WHERE email=?',(email,)).fetchone()
-        return dict(row) if row else {}
+        status=dict(row) if row else {}
+        status['cleanupPending']=bool(c.execute(
+            'SELECT 1 FROM personal_ai_resources WHERE email=? AND retired=1 LIMIT 1',(email,)).fetchone())
+        return status
     if route in ('agents','skills') or re.fullmatch(r'(agents|skills)/[a-f0-9]{32}',route):
         category,_,item_id=route.partition('/')
         task_id=query.get('task',[''])[0]

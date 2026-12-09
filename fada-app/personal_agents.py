@@ -1,6 +1,6 @@
 import secrets
 from goclaw_bridge import run
-from personal_ai import cipher
+from ai_lifecycle import check_connection
 import task_pipeline as pipeline
 
 
@@ -20,25 +20,26 @@ def find(c, email, agent_id):
     return c.execute('SELECT * FROM personal_agents WHERE id=? AND email=?',(agent_id,email)).fetchone()
 
 
-def execute(c,root,email,agent,request,*,job=None,mode="work",skill=None,context=None):
+def execute(c,root,email,agent,request,*,job=None,mode="work",skill=None,context=None,authorize=None):
     connection=c.execute('SELECT * FROM ai_connections WHERE email=?',(email,)).fetchone()
     if not connection:
         return None
-    key=cipher(root).decrypt(connection['credential']).decode()
     instructions=agent['instructions']
     own_skill=skill
     if skill and skill['email']!=email:
         instructions += '\n\nHướng dẫn áp dụng cho công việc này:\n'+skill['instructions']
         own_skill=None
-    output,tokens=run(root,email,key,connection['model'],'own-'+agent['id'][:26],context or {'request':request},connection['notes'],
-                 connection_provider=connection['provider'],personal_agent=(agent['name'],instructions),
-                 personal_skill=(own_skill['id'],own_skill['instructions']) if own_skill else None)
+    output,tokens,usage=run(c,root,email,connection,'own-'+agent['id'][:26],context or {'request':request},
+                 personal_agent=(agent['name'],instructions),
+                 personal_skill=(own_skill['id'],own_skill['instructions']) if own_skill else None,
+                 authorize=authorize)
     c.execute('BEGIN IMMEDIATE')
     person=c.execute("""SELECT * FROM people WHERE email=?
                         AND email NOT IN (SELECT email FROM locked_people)""",(email,)).fetchone()
-    current_connection=c.execute('SELECT * FROM ai_connections WHERE email=?',(email,)).fetchone()
-    if not person or not current_connection or tuple(current_connection)!=tuple(connection):
+    check_connection(c,email,connection)
+    if authorize is not None and not authorize(c):
         raise pipeline.StaleRun()
+    c.execute('INSERT INTO personal_ai_usage VALUES (?,?,?,?,?,?,?,?)',usage)
     if job:
         current=pipeline.context(c,person,job['id'],mode)
         if not current or any(current[field]!=job[field] for field in ('revision','assignment_version','assignee')):

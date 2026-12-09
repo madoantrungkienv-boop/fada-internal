@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 import sys
 import time
+from threading import Thread
 from contextlib import closing
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,8 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from urllib.request import urlopen
 import ai_login
 import account_password
+import ai_lifecycle
+from personal_tenants import TenantProvisionError
 import staff_board
 import access_policy as access
 import gateway_access
@@ -31,7 +34,7 @@ from login_mail import send_login
 from workspace import ACTIVE, VN, can_read, deadline, manages, migrate, record
 from datetime import datetime, timedelta
 from cryptography.fernet import InvalidToken
-from personal_ai import PROFILES, cipher, complete
+from personal_ai import PROFILES, cipher
 from facebook_publish import media_kind, publish
 from goclaw_bridge import run as run_goclaw
 from goclaw_bridge import inventory
@@ -839,6 +842,8 @@ class Portal(BaseHTTPRequestHandler):
                     status=access.change_account_access(c,person,email,action)
                     if status!=204:
                         return self.send(status)
+                    if action=='lock':
+                        ai_lifecycle.disconnect(c,email)
                     c.commit()
                     return self.redirect('/team')
                 if role not in (access.MEMBER,access.LEAD) or not 3 <= len(email) <= 254 or email.count('@') != 1 or any(ch.isspace() for ch in email):
@@ -1147,7 +1152,8 @@ class Portal(BaseHTTPRequestHandler):
                     if mode=='publish':
                         approved=pipeline.approval(c,task)
                         data.update(page_id=approved['page_id'],purpose='Kiểm tra bản đã duyệt trước khi đăng. Không sửa hoặc đăng nội dung.')
-                result=personal_agents.execute(c,ROOT,owner,agent,request,job=task,mode=mode,skill=selected_skill,context=data)
+                result=personal_agents.execute(c,ROOT,owner,agent,request,job=task,mode=mode,skill=selected_skill,context=data,
+                                               authorize=self.person)
                 if result is None:
                     return failure('Hãy kết nối tài khoản AI của bạn trước.',409)
                 return self.redirect(return_url)
@@ -1155,7 +1161,7 @@ class Portal(BaseHTTPRequestHandler):
         except pipeline.StaleRun:
             c.rollback()
             return self.send(409,page('Công việc hoặc quyền truy cập đã thay đổi','<p>Mở lại công việc trước khi chạy agent.</p>'))
-        except (OSError,ValueError,KeyError,IndexError,StopIteration,InvalidToken):
+        except (OSError,ValueError,KeyError,IndexError,StopIteration,InvalidToken,GatewayError,TenantProvisionError):
             c.rollback()
             return failure('Chưa thực hiện được. Kiểm tra kết nối AI, hạn mức hoặc số agent cá nhân.',502)
 
@@ -1347,6 +1353,11 @@ class Portal(BaseHTTPRequestHandler):
 
     def finish_ai_login(self, c, person, field):
         email = person['email']
+        c.execute('BEGIN IMMEDIATE')
+        if not self.person(c):
+            return self.send(403)
+        expected_epoch=ai_lifecycle.epoch(c,email)
+        previous=ai_lifecycle.connection(c,email)
         row = c.execute("""DELETE FROM ai_login_states WHERE state=? AND email=? AND session=? AND expires>?
                            RETURNING verifier""",
                         (digest(field('state')), email, self.session_ref(), int(time.time()))).fetchone()
@@ -1361,6 +1372,12 @@ class Portal(BaseHTTPRequestHandler):
         c.execute('BEGIN IMMEDIATE')
         if not self.person(c):
             return self.send(403)
+        current=ai_lifecycle.connection(c,email)
+        if (expected_epoch!=ai_lifecycle.epoch(c,email) or
+                (tuple(previous) if previous else None)!=(tuple(current) if current else None)):
+            return self.redirect('/ai?connection=failed')
+        ai_lifecycle.bump(c,email)
+        ai_lifecycle.retire(c,email)
         c.execute("""INSERT INTO ai_connections(email,credential,model,notes,provider) VALUES (?,?,?,'','openrouter')
                      ON CONFLICT(email) DO UPDATE SET credential=excluded.credential,
                      provider=excluded.provider,model=excluded.model""",
@@ -1371,7 +1388,11 @@ class Portal(BaseHTTPRequestHandler):
     def save_ai(self, c, person, field):
         email = person['email']
         action = field('action')
+        c.execute('BEGIN IMMEDIATE')
+        if not self.person(c):
+            return self.send(403)
         if action == 'openrouter':
+            ai_lifecycle.bump(c,email)
             state = secrets.token_urlsafe(32)
             url, verifier = ai_login.authorize(ORIGIN, state)
             now = int(time.time())
@@ -1389,14 +1410,17 @@ class Portal(BaseHTTPRequestHandler):
             c.commit()
             return self.redirect('/ai')
         if action == 'disconnect':
-            c.execute('DELETE FROM ai_connections WHERE email=?', (email,))
-            c.execute('DELETE FROM ai_login_states WHERE email=?', (email,))
+            ai_lifecycle.disconnect(c,email)
         elif action == 'save':
             key, model, notes = (field(name) for name in ('key','model','notes'))
             old = c.execute("SELECT credential FROM ai_connections WHERE email=? AND provider='openai'", (email,)).fetchone()
             if not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,100}', model) or len(notes)>6000 or (not key and not old) or (key and not re.fullmatch(r'sk-[a-zA-Z0-9_-]{10,509}', key)):
                 return self.send(400, page('Kiểm tra lại kết nối', '<a href="/ai">Quay lại</a>'))
             credential = cipher(ROOT).encrypt(key.encode()) if key else old['credential']
+            if key:
+                ai_lifecycle.bump(c,email)
+                ai_lifecycle.retire(c,email)
+                c.execute('DELETE FROM ai_login_states WHERE email=?',(email,))
             c.execute('INSERT OR REPLACE INTO ai_connections(email,credential,model,notes) VALUES (?,?,?,?)', (email,credential,model,notes))
         else:
             return self.send(400)
@@ -1420,16 +1444,23 @@ class Portal(BaseHTTPRequestHandler):
             if Path(doc['name']).suffix.lower() in ('.txt','.md','.csv'):
                 context['text_files'][doc['name']] = doc['data'].decode('utf-8', errors='replace')
         try:
-            key = cipher(ROOT).decrypt(connection['credential']).decode()
-            if engine == 'goclaw':
-                output, tokens = run_goclaw(ROOT, person['email'], key, connection['model'], profile, context, connection['notes'],
-                                            connection_provider=connection['provider'])
-            elif connection['provider'] == 'openrouter':
+            if engine=='direct' and connection['provider']=='openrouter':
                 return self.send(400)
-            else:
-                output, tokens = complete(key, connection['model'], profile, context, connection['notes'])
-        except (OSError, ValueError, KeyError, IndexError, StopIteration, InvalidToken):
+            output,tokens,usage=run_goclaw(c,ROOT,person['email'],connection,profile,context,authorize=self.person)
+            c.execute('BEGIN IMMEDIATE')
+            ai_lifecycle.check_connection(c,person['email'],connection)
+            current=c.execute('SELECT * FROM jobs WHERE id=?',(job_id,)).fetchone()
+            fresh=self.person(c)
+            if not fresh or not can_read(c,fresh,current) or any(
+                    current[field]!=job[field] for field in ('revision','status','assignment_version','assignee')):
+                raise pipeline.StaleRun()
+        except pipeline.StaleRun:
+            c.rollback()
+            return self.send(409,page('Công việc hoặc kết nối AI đã thay đổi',''))
+        except (OSError, ValueError, KeyError, IndexError, StopIteration, InvalidToken,GatewayError,TenantProvisionError):
+            c.rollback()
             return self.send(502,page('AI chưa trả kết quả','<p>Kiểm tra kết nối, mô hình và hạn mức của tài khoản AI cá nhân.</p><a href="/ai">Mở Bộ não AI</a>'))
+        c.execute('INSERT INTO personal_ai_usage VALUES (?,?,?,?,?,?,?,?)',usage)
         c.execute('INSERT INTO ai_runs VALUES (?,?,?,?,?,?,?,?)', (secrets.token_hex(16),person['email'],job_id,profile,connection['model'],output,tokens,int(time.time())))
         c.commit()
         self.redirect('/job/'+job_id)
@@ -1464,11 +1495,22 @@ class Portal(BaseHTTPRequestHandler):
             c.commit()
         self.send(201)
 
+def retry_retired_resources():
+    while True:
+        try:
+            with closing(db()) as c:
+                ai_lifecycle.cleanup(c,ROOT)
+        except sqlite3.Error:
+            pass
+        time.sleep(15)
+
+
 if __name__ == '__main__':
     os.umask(0o077)
     initialize()
     if len(sys.argv) == 3 and sys.argv[1] == 'invite':
         print(invite(sys.argv[2].lower()))
     else:
+        Thread(target=retry_retired_resources,daemon=True).start()
         ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('FADA_PORT', '14620'))), Portal).serve_forever()
 

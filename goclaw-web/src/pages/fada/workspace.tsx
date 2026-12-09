@@ -201,13 +201,14 @@ function Account() {
 }
 
 function Connection() {
-  const {data,error,reload}=useFadaData<{provider?:string;model?:string;notes?:string}>("connection");
+  const {data,error,reload}=useFadaData<{provider?:string;model?:string;notes?:string;cleanupPending?:boolean}>("connection");
   const action=useAction(reload);
   const outcome=new URLSearchParams(useLocation().search).get("connection");
   if(!data)return <Waiting error={error}/>;
   return <Shell title="Tài khoản AI cá nhân"><Status action={action}/>
     {outcome&&<p role="status">{outcome==="ok"?"Đã xác nhận kết nối.":"Chưa kết nối được. Hãy thử lại."}</p>}
-    <Panel title="Nhà cung cấp"><p>{data.provider==="openrouter"?"Đã kết nối OpenRouter":data.provider==="openai"?"Đã kết nối OpenAI API":"Chưa kết nối"}</p>
+    <Panel title="Nhà cung cấp"><p>{data.provider==="openrouter"?"Đã lưu kết nối OpenRouter":data.provider==="openai"?"Đã lưu cấu hình OpenAI API":"Chưa kết nối"}</p>
+      {data.cleanupPending&&<p role="status">Kết nối cũ đã bị chặn. GoClaw đang dọn tài nguyên của khóa cũ.</p>}
       <Button disabled={action.busy} onClick={()=>void action.send("/ai",{action:"openrouter"})}>Đăng nhập bằng OpenRouter</Button>
       <Form path="/ai" action={action}><input type="hidden" name="action" value={data.provider==="openrouter"?"settings":"save"}/>
         {data.provider!=="openrouter"&&<Field label="Khóa OpenAI API"><Input type="password" name="key" autoComplete="off"/></Field>}
