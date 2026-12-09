@@ -35,6 +35,11 @@ def migrate(db):
           name TEXT PRIMARY KEY, state TEXT NOT NULL, cron_id TEXT
         );
         CREATE TABLE IF NOT EXISTS account_profiles (email TEXT PRIMARY KEY, display_name TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS personal_ai_tenants (
+          email TEXT PRIMARY KEY, gateway_user TEXT UNIQUE NOT NULL,
+          tenant_id TEXT UNIQUE NOT NULL, slug TEXT UNIQUE NOT NULL,
+          created INTEGER NOT NULL DEFAULT (unixepoch())
+        );
         CREATE TABLE IF NOT EXISTS account_passwords (email TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS password_attempts (email TEXT NOT NULL, address TEXT NOT NULL, attempted INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS task_drafts (
