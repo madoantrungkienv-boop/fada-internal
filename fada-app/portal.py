@@ -1359,21 +1359,42 @@ class Portal(BaseHTTPRequestHandler):
 
     def reset_page(self,key='',message='',status=200):
         valid_key=key if re.fullmatch(r'[A-Za-z0-9_-]{43}',key) else ''
-        body=f'''<p role="status">{esc(message)}</p>
-<p>Đặt mật khẩu mới từ 12 ký tự trở lên.</p>
+        field_type='hidden' if valid_key else 'text'
+        hidden=' hidden' if valid_key else ''
+        body=f'''<p role="alert">{esc(message)}</p>
+<p>Đặt mật khẩu từ 12 ký tự trở lên và nhập giống nhau ở cả hai ô.</p>
 <form method="post" action="/join/reset-password">
-<input type="hidden" name="key" value="{valid_key}">
+<label id="reset-code"{hidden}>Mã trong email đặt lại mật khẩu
+<input type="{field_type}" name="key" value="{valid_key}" spellcheck="false" autocapitalize="off" required></label>
+<p id="reset-code-hint"{hidden}>Nếu email chỉ có link, sao chép phần sau dấu # trong link và dán vào ô mã.</p>
 <label>Mật khẩu mới<input type="password" name="new" minlength="12" maxlength="256" autocomplete="new-password" required></label>
 <label>Nhập lại mật khẩu mới<input type="password" name="confirm" minlength="12" maxlength="256" autocomplete="new-password" required></label>
 <button>Đặt lại mật khẩu</button></form><p>{RECOVERY_LINK}</p><p><a href="/join">Về đăng nhập</a></p>'''
-        body+='''<script>const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){document.querySelector('input[name="key"]').value=token;history.replaceState(null,'',location.pathname)}</script>'''
+        body+='''<script>
+const code=document.querySelector('#reset-code input');
+const token=location.hash.slice(1);
+if(/^[A-Za-z0-9_-]{43}$/.test(token)){
+  code.value=token;
+  code.type='hidden';
+  document.querySelector('#reset-code').hidden=true;
+  document.querySelector('#reset-code-hint').hidden=true;
+  history.replaceState(null,'',location.pathname);
+}
+const password=code.form.elements.new;
+const confirm=code.form.elements.confirm;
+const check=()=>confirm.setCustomValidity(confirm.value&&confirm.value!==password.value?'Hai ô mật khẩu chưa giống nhau.':'');
+password.addEventListener('input',check);
+confirm.addEventListener('input',check);
+</script>'''
         return self.send(status,page('Đặt lại mật khẩu',body))
 
     def reset_password(self,key,new,confirm):
         expired='Link đã hết hạn hoặc đã được dùng. Hãy yêu cầu link mới.'
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',key):
-            return self.reset_page(message=expired,status=400)
+            self.log_message('Password reset rejected: missing or invalid code format')
+            return self.reset_page(message='Mã đặt lại chưa hợp lệ. Hãy dán mã trong email hoặc phần sau dấu # của link.',status=400)
         if not self.valid_new_password(new,confirm):
+            self.log_message('Password reset rejected: password confirmation or length')
             return self.reset_page(key,'Dùng ít nhất 12 ký tự và nhập giống nhau ở cả hai ô.',400)
         with closing(db()) as c,c:
             c.execute('BEGIN IMMEDIATE')

@@ -10,11 +10,20 @@ const password = "Fada browser fixture new password";
   const browser = await chromium.launch({ executablePath: process.env.FADA_TEST_BROWSER });
   try {
     const page = await browser.newPage();
-    await page.goto(`${origin}/join/reset-password#${token}`);
+    const manual = process.env.FADA_RESET_MANUAL === "1";
+    await page.goto(`${origin}/join/reset-password${manual ? "" : `#${token}`}`);
+    if (manual) {
+      await page.getByLabel("Mã trong email đặt lại mật khẩu").fill(token);
+    }
     assert.equal(await page.locator('input[name="key"]').inputValue(), token);
     assert.equal(new URL(page.url()).hash, "");
     await page.getByLabel("Mật khẩu mới", { exact: true }).fill(password);
-    await page.getByLabel("Nhập lại mật khẩu mới", { exact: true }).fill(password);
+    const confirmation = page.getByLabel("Nhập lại mật khẩu mới", { exact: true });
+    if (manual) {
+      await confirmation.fill(`${password} mismatch`);
+      assert.equal(await confirmation.evaluate(input => input.validationMessage), "Hai ô mật khẩu chưa giống nhau.");
+    }
+    await confirmation.fill(password);
     const post = page.waitForResponse(response => response.request().method() === "POST");
     await page.getByRole("button", { name: "Đặt lại mật khẩu" }).click();
     const response = await post;
