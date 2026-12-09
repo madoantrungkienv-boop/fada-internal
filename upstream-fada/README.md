@@ -1,25 +1,26 @@
-# Fada trên GoClaw Gateway ed8578e
+# Luồng công việc Fada trong GoClaw
 
-Phần này bổ sung mục **Công việc Fada** vào một bản GoClaw Gateway trống. Mục này dùng phiên, bố cục, API Teams và bảng công việc gốc. Các trang đăng nhập, thiết lập model, Chat, Agent và Skill vẫn dùng mã upstream.
+Bản này dùng GoClaw Gateway ed8578e và cùng phiên giao diện cho Chat, Agent, Skill, Teams và Công việc Fada. Màn đăng nhập và trình chọn provider GoClaw vẫn dùng mã gốc. Khi Gateway xác nhận phiên đã gắn với tenant Fada, giao diện dùng tenant đó ngay.
 
-## Dựng từ bản xuất
+Công việc Fada dùng hai bảng nghiệp vụ PostgreSQL dành cho giao việc theo người và lịch sử các lần nộp/duyệt. Bảng Teams gốc tiếp tục quản lý nhiệm vụ của agent. Phiên bản này lưu trạng thái mỗi việc Fada ở một nguồn ghi duy nhất.
 
-Dùng Python 3.11 trở lên và bản xuất nguồn `GoClaw-Gateway-ed8578e.zip`. Chọn một thư mục đích chưa tồn tại.
+## Dựng
+
+Dùng Python 3.11 trở lên, bản xuất `GoClaw-Gateway-ed8578e.zip`, và một thư mục đích chưa tồn tại.
 
 ```sh
 python upstream-fada/prepare.py /path/to/GoClaw-Gateway-ed8578e.zip /path/to/fada-clean
-cd /path/to/fada-clean/GoClaw-Gateway/ui/web
+cd /path/to/fada-clean/GoClaw-Gateway
+go build -o goclaw .
+cd ui/web
 pnpm install --frozen-lockfile
 pnpm build
 ```
 
-Script kiểm tra SHA-256 của ZIP trước khi giải nén. Diff giao diện gồm route, một mục ở sidebar và thành phần chọn đội dùng lại bảng Teams gốc. Backend và schema sử dụng bản GoClaw gốc. Cài Gateway theo hướng dẫn trong bản xuất, dùng cơ sở dữ liệu mới cho stack Fada.
+Dùng PostgreSQL riêng cho Fada, chạy migration với binary mới và đặt `GOCLAW_FADA_PERSONAL_ENABLED=1`. Tạo tenant `fada` qua quản trị GoClaw. Trong Fada, tenant `admin` giao và duyệt việc, còn `operator` và `member` nhận và nộp bài. Dùng khóa đăng nhập GoClaw có scope ghi, ràng buộc với tenant và ID người dùng. Mỗi ID cho kết nối model cá nhân có dạng `fada-` theo sau bởi 24 ký tự hex. Khóa quản trị chỉ dành cho người vận hành. Phần Công việc hiện xác thực phiên token, còn đăng nhập Pairing cần cách xác minh danh tính tài khoản riêng trước khi dùng với luồng này.
 
-## Nghiệm thu trước khi chuyển tên miền
+## Kiểm thử staging
 
-- Xác thực qua GoClaw, mở trình thiết lập provider/model và xác nhận Agent, Skill, Chat mở trong cùng phiên.
-- Dùng GoClaw Teams làm bảng công việc. Bổ sung quyền Lead/Member, giao việc theo người, nhận và nộp bài, duyệt và báo cáo vào quy trình native.
-- Kiểm tra Member chạy agent và skill trong task bằng model cá nhân và vẫn có thể nộp bài thủ công.
-- Hoàn thành kiểm tra Lead/Member trên staging trước khi chuyển tên miền sang stack sạch. Chuẩn bị cách đưa tên miền trở lại stack đang phục vụ.
+Chạy `node upstream-fada/staging-workflow.cjs` với Node.js 22 qua tunnel `127.0.0.1:14701` của stack thử nghiệm. Cấp token staging qua biến môi trường `FADA_CLEAN_TOKEN`. Có thể cung cấp Playwright qua `FADA_PLAYWRIGHT` và đường dẫn trình duyệt qua `FADA_TEST_BROWSER` để chạy thêm luồng trình duyệt. Script tạo người dùng và task tạm, mô phỏng vòng giao, nhận, nộp, sửa và duyệt, kiểm tra cách ly người được giao và từ chối duyệt bản cũ. Script thu hồi khóa thử, xóa thành viên thử và để lại lịch sử task thử cho đối soát. Dùng cơ sở dữ liệu mới hoàn toàn cho production.
 
-Chạy `node upstream-fada/staging-smoke.cjs` bằng Node.js 22 và Playwright khi có stack thử nghiệm trống qua tunnel `127.0.0.1:14701`. Cấp token staging qua biến môi trường `FADA_CLEAN_TOKEN`. Script xác minh đăng nhập, mở trình chọn provider, tạo hai agent và một task tạm qua API GoClaw, mở task trên bảng rồi xóa dữ liệu thử. Script không gọi model.
+Lần kiểm thử HTTP dùng credential giả để xác nhận lưu, đọc trạng thái cá nhân và thu hồi. Cần kiểm tra thêm lượt chạy Agent/Skill có phản hồi trước khi phát hành.

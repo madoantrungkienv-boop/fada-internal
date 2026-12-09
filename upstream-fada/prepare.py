@@ -1,37 +1,59 @@
 """Add the Fada work board to the pinned GoClaw source export."""
 
 import argparse
-from hashlib import file_digest
+import runpy
 from pathlib import Path
 from shutil import copyfile
-from zipfile import ZipFile
-
-
-ARCHIVE_SHA256 = "282196961fe55840cecfd27650e1390b86e28fc49ebe738c1149623c8b6d17e0"
 
 
 def insert(path: Path, anchor: str, addition: str) -> None:
     content = path.read_bytes()
-    marker = anchor.encode("utf-8")
+    newline = "\r\n" if b"\r\n" in content else "\n"
+    marker = anchor.replace("\n", newline).encode("utf-8")
     if content.count(marker) != 1:
         raise ValueError(f"GoClaw source differs at {path}")
-    newline = "\r\n" if b"\r\n" in content else "\n"
     path.write_bytes(content.replace(marker, addition.replace("\n", newline).encode("utf-8") + marker, 1))
 
 
 def prepare(archive: Path, destination: Path) -> None:
-    with archive.open("rb") as source:
-        if file_digest(source, "sha256").hexdigest() != ARCHIVE_SHA256:
-            raise ValueError("Use the GoClaw Gateway ed8578e source export")
-        source.seek(0)
-        destination.mkdir()
-        with ZipFile(source) as source_zip:
-            source_zip.extractall(destination)
-
+    shared_overlay = Path(__file__).resolve().parent.parent / "gateway-overlay/prepare.py"
+    gateway = runpy.run_path(str(shared_overlay))["prepare"](archive, destination)
+    extension = Path(__file__).with_name("gateway")
+    for path in extension.rglob("*"):
+        if path.is_file():
+            target = gateway / path.relative_to(extension)
+            if target.exists():
+                raise ValueError(f"GoClaw source already contains {target}")
+            copyfile(path, target)
+    server = gateway / "internal/gateway/server.go"
+    insert(
+        server,
+        '\t// WebSocket endpoint',
+        '\thttpapi.RegisterFadaWork(mux, s.sqlDB, s.tenantStore, s.apiKeyStore, s.fadaPersonalHandler)\n\n',
+    )
+    insert(
+        server,
+        '\tapiKeyStore ',
+        '\tfadaPersonalHandler *httpapi.FadaPersonalHandler\n',
+    )
+    insert(
+        server,
+        '\ts.handlers = append(s.handlers, h)\n}\n\n// SetRuntimeLogsHandler',
+        '\ts.fadaPersonalHandler = h\n',
+    )
     web = destination / "GoClaw-Gateway/ui/web/src"
+    insert(
+        web / "components/providers/ws-provider.tsx",
+        '          // Fetch tenant memberships asynchronously',
+        '          if (client.tenantSlug === "fada" && !client.isOwner) {\n'
+        '            localStorage.setItem(LOCAL_STORAGE_KEYS.TENANT_ID, client.tenantId);\n'
+        '            store.setTenantSelected(true);\n'
+        '          }\n',
+    )
     module = web / "pages/fada-work"
     module.mkdir()
-    copyfile(Path(__file__).with_name("work-board.tsx"), module / "work-board.tsx")
+    for component in ("work-board.tsx", "task-ai.tsx"):
+        copyfile(Path(__file__).with_name(component), module / component)
     routes = web / "routes.tsx"
     insert(
         routes,
