@@ -1,7 +1,7 @@
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode,urlsplit
 import base64
 import json
 import os
@@ -16,7 +16,8 @@ import portal
 from native_gateway import Gateway
 
 
-ORIGIN='http://localhost:14632'
+ORIGIN=os.environ.get('FADA_TEST_ORIGIN','http://localhost:14632')
+PORT=urlsplit(ORIGIN).port
 DB=portal.ROOT/'portal.sqlite3'
 OWNER,LEAD,A,B=('owner@p0.test','lead@p0.test','a@p0.test','b@p0.test')
 PASSWORD='Isolated RBAC fixture 2026!'
@@ -82,7 +83,7 @@ def request(path,cookie='',form=None,expected=200,headers=None):
     headers={'Cookie':cookie,'Origin':ORIGIN,**(headers or {})}
     if form is not None:
         headers['Content-Type']='application/x-www-form-urlencoded'
-    with closing(HTTPConnection('127.0.0.1',14632,timeout=20)) as connection:
+    with closing(HTTPConnection('127.0.0.1',PORT,timeout=20)) as connection:
         connection.request('POST' if form is not None else 'GET',path,
                            urlencode(form) if form is not None else None,headers)
         response=connection.getresponse()
@@ -100,14 +101,14 @@ def login(email):
 
 @contextmanager
 def websocket(cookie,expected=101):
-    with socket.create_connection(('127.0.0.1',14632),timeout=5) as sock,sock.makefile('rb') as stream:
+    with socket.create_connection(('127.0.0.1',PORT),timeout=5) as sock,sock.makefile('rb') as stream:
         key=base64.b64encode(secrets.token_bytes(16)).decode()
-        sock.sendall((f'GET /ws HTTP/1.1\r\nHost: localhost:14632\r\nOrigin: {ORIGIN}\r\nCookie: {cookie}\r\n'
+        sock.sendall((f'GET /ws HTTP/1.1\r\nHost: localhost:{PORT}\r\nOrigin: {ORIGIN}\r\nCookie: {cookie}\r\n'
                       f'Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
         assert int(stream.readline().split()[1])==expected
         while stream.readline() not in (b'\r\n',b''):
             pass
-        client=Gateway(14632,'','')
+        client=Gateway(PORT,'','')
         client.sock,client.reader=sock,stream
         yield client
 

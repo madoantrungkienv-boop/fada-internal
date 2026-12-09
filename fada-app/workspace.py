@@ -35,6 +35,22 @@ def migrate(db):
           name TEXT PRIMARY KEY, state TEXT NOT NULL, cron_id TEXT
         );
         CREATE TABLE IF NOT EXISTS account_profiles (email TEXT PRIMARY KEY, display_name TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS personal_ai_tenants (
+          email TEXT PRIMARY KEY, gateway_user TEXT UNIQUE NOT NULL,
+          tenant_id TEXT UNIQUE NOT NULL, slug TEXT UNIQUE NOT NULL,
+          created INTEGER NOT NULL DEFAULT (unixepoch())
+        );
+        CREATE TABLE IF NOT EXISTS personal_ai_resources (
+          email TEXT NOT NULL, tenant_id TEXT NOT NULL, provider TEXT NOT NULL,
+          retired INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(email,provider)
+        );
+        CREATE TABLE IF NOT EXISTS personal_ai_credential_epochs (
+          email TEXT PRIMARY KEY, epoch INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS personal_ai_usage (
+          run_id TEXT PRIMARY KEY, email TEXT NOT NULL, tenant_id TEXT NOT NULL, provider TEXT NOT NULL,
+          model TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER NOT NULL, tokens INTEGER
+        );
         CREATE TABLE IF NOT EXISTS account_passwords (email TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS password_attempts (email TEXT NOT NULL, address TEXT NOT NULL, attempted INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS task_drafts (
@@ -87,11 +103,17 @@ def migrate(db):
                  'schedule_version':'INTEGER NOT NULL DEFAULT 0', 'native_task_id':'TEXT', 'native_task_code':'TEXT', 'requires_publish':'INTEGER NOT NULL DEFAULT 0'},
         'projects': {'native_team_id':'TEXT'},
         'ai_connections': {'provider':"TEXT NOT NULL DEFAULT 'openai'"},
+        'task_drafts': {'assignment_version':'INTEGER NOT NULL DEFAULT 0'},
+        'ai_login_states': {'task_id':'TEXT'},
+        'native_reminder_events': {'reference':'TEXT', 'job_id':'TEXT', 'channel':'TEXT',
+                                   'chat':'TEXT', 'topic':'INTEGER', 'created':'INTEGER',
+                                   'message_id':'INTEGER', 'confirmed_by':'TEXT', 'confirmed_at':'INTEGER'},
     }.items():
         existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
         for column, definition in columns.items():
             if column not in existing:
                 db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS native_reminder_reference ON native_reminder_events(reference)')
     db.commit()
 
 

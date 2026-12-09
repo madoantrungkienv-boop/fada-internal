@@ -87,7 +87,7 @@ export function Sidebar({ collapsed, onNavItemClick }: SidebarProps) {
       {/* Nav items */}
       <nav className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-2 py-4">
         {fada && <SidebarGroup label="Nội bộ Fada" collapsed={collapsed}>
-          <SidebarItem to="/work" icon={ClipboardList} label="Công việc" collapsed={collapsed} exact />
+          <SidebarItem to="/work" icon={ClipboardList} label={fada.lead ? "Công việc" : "Việc của tôi"} collapsed={collapsed} exact />
           {fada.lead && <><SidebarItem to="/work/projects" icon={Building2} label="Dự án" collapsed={collapsed} />
           <SidebarItem to="/work/report" icon={Activity} label="Báo cáo" collapsed={collapsed} /></>}
           {fada.owner && <SidebarItem to="/work/members" icon={Users} label="Thành viên" collapsed={collapsed} />}
