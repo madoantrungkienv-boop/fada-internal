@@ -37,6 +37,12 @@ def latest(c,job,mode,email,agent_id=None):
     return c.execute(sql+' ORDER BY r.updated DESC,r.rowid DESC LIMIT 1',args).fetchone()
 
 
+def editable_draft(c,job,email):
+    draft=c.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=? AND assignment_version=?',
+                    (job['id'],email,job['assignment_version'])).fetchone()
+    return draft['content'] if draft else job['draft'] if job['status']=='Cần sửa' else ''
+
+
 def approval(c,job):
     return c.execute('SELECT * FROM publication_approvals WHERE job_id=? AND revision=?',(job['id'],job['revision'])).fetchone()
 

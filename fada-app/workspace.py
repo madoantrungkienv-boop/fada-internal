@@ -103,11 +103,16 @@ def migrate(db):
                  'schedule_version':'INTEGER NOT NULL DEFAULT 0', 'native_task_id':'TEXT', 'native_task_code':'TEXT', 'requires_publish':'INTEGER NOT NULL DEFAULT 0'},
         'projects': {'native_team_id':'TEXT'},
         'ai_connections': {'provider':"TEXT NOT NULL DEFAULT 'openai'"},
+        'task_drafts': {'assignment_version':'INTEGER NOT NULL DEFAULT 0'},
+        'native_reminder_events': {'reference':'TEXT', 'job_id':'TEXT', 'channel':'TEXT',
+                                   'chat':'TEXT', 'topic':'INTEGER', 'created':'INTEGER',
+                                   'message_id':'INTEGER', 'confirmed_by':'TEXT', 'confirmed_at':'INTEGER'},
     }.items():
         existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
         for column, definition in columns.items():
             if column not in existing:
                 db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS native_reminder_reference ON native_reminder_events(reference)')
     db.commit()
 
 

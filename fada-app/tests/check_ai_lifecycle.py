@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from http.client import HTTPConnection
+import shutil
+import sqlite3
 from urllib.parse import urlencode
 from urllib.error import HTTPError
 import json
@@ -148,7 +150,7 @@ with TemporaryDirectory() as directory:
         assert run(B,b)=='Kết quả thử'
         print('PASS disconnect and lock block new runs, discard in-flight results, and leave B operational')
 
-        sessions={email:portal.redeem(portal.invite(email).split('#',1)[1]) for email in (B,LEAD)}
+        sessions={email:portal.redeem(portal.invite(email).split('#',1)[1]) for email in (B,LEAD,OWNER)}
         c.execute('INSERT INTO project_managers VALUES (1,?)',(LEAD,))
         c.commit()
         with portal.ThreadingHTTPServer(('127.0.0.1',0),portal.Portal) as server:
@@ -193,4 +195,66 @@ with TemporaryDirectory() as directory:
             assert c.execute('SELECT status FROM jobs WHERE id=?',(task_id,)).fetchone()[0]=='Đã duyệt'
             assert c.execute('SELECT count(*) FROM personal_ai_usage WHERE email=?',(LEAD,)).fetchone()[0]==0
             print('PASS Portal HTTP: simulated upstream 401, no saved run, then assign → accept → run → submit → approve')
+
+            def workflow():
+                a2='replacement-'+secrets.token_hex(5)+'@p2.test'
+                with closing(portal.db()) as active,active:
+                    active.execute("INSERT OR IGNORE INTO people VALUES (?,'member')",(a2,))
+                sessions[a2]=portal.redeem(portal.invite(a2).split('#',1)[1])
+                with closing(portal.db()) as active,active:
+                    install(active,a2,'fixture-b','openrouter')
+                    actor_id=personal_agents.create(active,a2,'Replacement agent','Fixture')
+                task=json.loads(post('/jobs',LEAD,{'title':'Portal workflow','brief':'Complete the fixture',
+                      'assignee':B,'project':'1','due':'2030-01-01T09:00'}))['location']
+                task_id=task.rsplit('/',1)[1]
+                post(task,B,{'decision':'start'})
+                options={'action':'run','mode':'work','task':task_id}
+                post(endpoint,B,options)
+                post(endpoint,B,{**options,'action':'prepare'})
+                post(task,LEAD,{'decision':'schedule','assignee':B,'due':'2030-01-02T10:00'})
+                with closing(portal.db()) as active:
+                    assert active.execute('SELECT due,status,schedule_version,assignment_version FROM jobs WHERE id=?',
+                                          (task_id,)).fetchone()[:]==('2030-01-02T10:00','Đang làm',1,0)
+                post(task,LEAD,{'decision':'schedule','assignee':a2,'due':'2030-01-02T10:00'})
+                post(task,B,{'draft':'B can no longer submit'},expected=404)
+                post(task,a2,{'decision':'start'})
+                with closing(portal.db()) as active:
+                    assert active.execute('SELECT assignee,status,schedule_version,assignment_version FROM jobs WHERE id=?',
+                                          (task_id,)).fetchone()[:]==(a2,'Đang làm',2,1)
+                replaced_endpoint='/ai/agents/'+actor_id
+                post(replaced_endpoint,a2,options)
+                post(replaced_endpoint,a2,{**options,'action':'prepare'})
+                with closing(portal.db()) as active:
+                    draft=active.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=? AND assignment_version=1',
+                                         (task_id,a2)).fetchone()
+                    assert draft and draft[0]
+                post(task,a2,{'draft':draft[0]})
+                post(task,LEAD,{'decision':'changes','revision':'1','note':'Sửa nội dung'})
+                post(task,a2,{'draft':'Bản nộp đã sửa'})
+                post(task,LEAD,{'decision':'approve','revision':'1'},expected=409)
+                post(task,LEAD,{'decision':'approve','revision':'2'})
+                post(task,LEAD,{'decision':'complete','revision':'2'})
+                with closing(portal.db()) as active:
+                    assert active.execute('SELECT status,revision,draft FROM jobs WHERE id=?',(task_id,)).fetchone()[:]==(
+                        'Hoàn thành',2,'Bản nộp đã sửa')
+                return task_id
+
+            completed=workflow()
+            print('PASS Portal HTTP: due change, reassignment, member access, edit request, stale review 409, current approval and completion')
+            restored=root/'restored'
+            restored.mkdir(mode=0o700)
+            for filename in ('.env','ai-encryption.key','bootstrap-roles.json'):
+                shutil.copy2(root/filename,restored/filename)
+            with closing(portal.db()) as source,closing(sqlite3.connect(restored/'portal.sqlite3')) as snapshot:
+                source.backup(snapshot)
+                assert snapshot.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+            portal.ROOT=restored
+            portal.initialize()
+            with closing(portal.db()) as active:
+                assert active.execute('SELECT status FROM jobs WHERE id=?',(completed,)).fetchone()[0]=='Hoàn thành'
+            workflow()
+            portal.ROOT=root
+            with closing(portal.db()) as active:
+                assert active.execute("SELECT count(*) FROM jobs WHERE title='Portal workflow'").fetchone()[0]==1
+            print('PASS SQLite backup, isolated restore with encryption key, full HTTP workflow on restore, rollback to previous data directory')
             server.shutdown()

@@ -62,13 +62,13 @@ def data(c,person,route,query,root):
                   AND event IN ('Nhận xét','Đã duyệt','Cần sửa') AND note<>'' ORDER BY id DESC LIMIT 40""",(job['id'],))]
         approval=pipeline.approval(c,job)
         receipt=c.execute('SELECT status,permalink FROM facebook_receipts WHERE job_id=? AND revision=?',(job['id'],job['revision'])).fetchone()
-        draft=c.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=?',(job['id'],email)).fetchone() if assigned and editable else None
+        draft=pipeline.editable_draft(c,job,email) if assigned and editable else ''
         mode='work' if assigned and editable else 'review' if managed and job['status']=='Chờ duyệt' else 'publish' if assigned and approval and job['status']=='Đã duyệt' else None
         ai=pipeline.latest(c,job,mode,email) if mode else None
         channel=pipeline.personal_channel(c,root,job['assignee']) if assigned or managed else None
         return dict(id=job['id'],title=job['title'],brief=job['brief'],status=job['status'],due=date_label(job['due']),dueValue=job['due'],
                     timing=due_state(job),assignee=job['assignee'],project=project['name'] if project else 'Dự án',
-                    revision=job['revision'],result=job['draft'],draft=draft['content'] if draft else job['draft'] if assigned and editable else '',
+                    revision=job['revision'],result=job['draft'],draft=draft,
                     assigned=assigned,managed=managed,editable=editable,files=files,reviews=reviews,mode=mode,ai=ai['output'] if ai else None,
                     requiresPublish=bool(job['requires_publish']),approval=dict(approval) if approval else None,
                     channel=channel,receipt=dict(receipt) if receipt else None)
@@ -108,9 +108,11 @@ def data(c,person,route,query,root):
     if route=='access-audit':
         return {'records':[dict(row) for row in c.execute('SELECT * FROM access_audit ORDER BY id DESC LIMIT 200')]}
     if route=='integrations':
+        from native_reminders import pending_receipts
         telegram=c.execute('SELECT channel,chat FROM native_reminder_target WHERE id=1').fetchone()
         facebook=load_settings(root,'facebook') if settings_path(root,'facebook').is_file() else {}
-        return dict(telegram=dict(telegram) if telegram else {},facebook={k:facebook[k] for k in ('page_id','label','version') if k in facebook})
+        return dict(telegram=dict(telegram) if telegram else {},reminders=pending_receipts(c),
+                    facebook={k:facebook[k] for k in ('page_id','label','version') if k in facebook})
     if route=='account':
         return dict(name=display_names(c).get(email,''),email=email,
                     hasPassword=bool(c.execute('SELECT 1 FROM account_passwords WHERE email=?',(email,)).fetchone()))

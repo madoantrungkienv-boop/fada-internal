@@ -245,7 +245,8 @@ function ChannelPage() {
 }
 
 function Integrations() {
-  const {data,error,reload}=useFadaData<{telegram:{channel?:string;chat?:string};facebook:Channel}>("integrations");
+  type Reminder={reference:string;job_id:string;channel:string;chat:string;topic:number;created:number};
+  const {data,error,reload}=useFadaData<{telegram:{channel?:string;chat?:string};facebook:Channel;reminders:Reminder[]}>("integrations");
   const action=useAction(reload);
   if(!data)return <Waiting error={error}/>;
   return <Shell title="Tích hợp doanh nghiệp"><Status action={action}/>
@@ -258,6 +259,18 @@ function Integrations() {
         <Button disabled={action.busy}>Lưu nơi nhận nhắc hẹn</Button>
       </Form>
       {data.telegram.channel&&<Button variant="outline" disabled={action.busy} onClick={()=>void action.send("/integrations",{service:"native_reminders_off"})}>Tạm dừng nhắc hẹn</Button>}
+      <h3 className="font-medium">Đối soát tin nhắc</h3>
+      <p className="text-sm text-muted-foreground">Tìm mã đối soát trong nhóm Telegram. Nếu thấy tin, nhập số cuối của liên kết tin nhắn để xác nhận. Nếu chưa thấy, kiểm tra hoạt động của channel trước khi gửi tay.</p>
+      {data.reminders?.length?data.reminders.map(reminder=><div className="space-y-2 rounded-md border p-3" key={reminder.reference}>
+        <p className="text-sm break-words">{reminder.reference} · {reminder.channel} · {reminder.chat}{reminder.topic?(" · Chủ đề "+reminder.topic):""} · {new Date(reminder.created*1000).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"})}</p>
+        <Go to={"/work/tasks/"+reminder.job_id}>Mở công việc</Go>
+        <Form path="/integrations" action={action}>
+          <input type="hidden" name="service" value="native_reminder_confirm"/>
+          <input type="hidden" name="reference" value={reminder.reference}/>
+          <Field label="ID tin nhắn Telegram"><Input name="message_id" inputMode="numeric" autoComplete="off" pattern="[1-9][0-9]{0,15}" required/></Field>
+          <Button variant="outline" disabled={action.busy}>Xác nhận đã thấy tin</Button>
+        </Form>
+      </div>):<p className="text-sm text-muted-foreground">Chưa có tin cần đối soát.</p>}
     </Panel>
     <Panel title="Facebook Page của Fada"><p>{data.facebook.label??"Chưa kết nối"}</p><ChannelForm data={data.facebook} action={action} path="/integrations" service="facebook"/></Panel>
   </Shell>;

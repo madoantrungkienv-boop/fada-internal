@@ -463,10 +463,10 @@ class Portal(BaseHTTPRequestHandler):
         fb = load_settings(ROOT, 'facebook') if settings_path(ROOT, 'facebook').is_file() else {}
         native = c.execute('SELECT channel,chat FROM native_reminder_target WHERE id=1').fetchone()
         reminders = dict(c.execute('SELECT state,count(*) FROM native_reminder_events GROUP BY state'))
-        reminder_line = 'Đã lên lịch: ' + str(reminders.get('queued',0)) + ' · Chưa xác nhận: ' + str(reminders.get('unconfirmed',0))
+        reminder_line = 'Đã xác nhận: ' + str(reminders.get('confirmed',0)) + ' · Chưa xác nhận: ' + str(reminders.get('unconfirmed',0))
         body = f'''<section><h2>GoClaw</h2><p>{state}</p><a href="/ai">Kết nối AI cá nhân</a></section>
 <section><h2>Nhắc hẹn Telegram qua GoClaw</h2>
-<p>Kết nối bot trong Channels của GoClaw và gắn với agent Quản lý Fada (fada-manager). Chọn provider và model dành cho agent quản lý trong GoClaw. Sau khi thêm bot vào nhóm, nhập tên channel và ID nhóm ở đây. Fada đưa lịch vào GoClaw để agent gửi.</p>
+<p>Kết nối bot trong Channels của GoClaw và gắn với agent Quản lý Fada (fada-manager). Sau khi thêm bot vào nhóm, nhập tên channel và ID nhóm ở đây. Fada gửi theo mẫu cố định qua channel này.</p>
 <p>{esc(reminder_line)}</p><form method="post" action="/integrations"><input type="hidden" name="service" value="native_reminders">
 <label>Tên channel Telegram trong GoClaw<input name="channel" value="{esc(native['channel'] if native else '')}" required></label>
 <label>ID nhóm Telegram<input name="chat" value="{esc(native['chat'] if native else '')}" required></label>
@@ -622,8 +622,7 @@ class Portal(BaseHTTPRequestHandler):
                 f'<time>{datetime.fromtimestamp(r["created"],VN):%d/%m/%Y · %H:%M}</time><div class="prose">{esc(r["note"])}</div></li>'
                 for r in reviews)+'</ul>'
         if assigned and editable:
-            draft=c.execute('SELECT content FROM task_drafts WHERE job_id=? AND email=?',(job_id,person['email'])).fetchone()
-            prepared=draft['content'] if draft else job['draft']
+            prepared=pipeline.editable_draft(c,job,person['email'])
             result+=f'''<form method="post" action="{url}">
 <label>Kết quả hoặc link bàn giao<textarea name="draft" required>{esc(prepared)}</textarea></label>
 <button>Nộp kết quả</button></form>'''
@@ -949,7 +948,7 @@ class Portal(BaseHTTPRequestHandler):
                         c.execute('UPDATE jobs SET assignee=?,due=?,schedule_version=schedule_version+1 WHERE id=?',
                                   (field('assignee'),due,job['id']))
                         if field('assignee') != job['assignee']:
-                            c.execute('UPDATE jobs SET assignment_version=assignment_version+1 WHERE id=?',(job['id'],))
+                            c.execute("UPDATE jobs SET assignment_version=assignment_version+1,status='Đã giao' WHERE id=?",(job['id'],))
                         record(c,job['id'],person['email'],'Cập nhật lịch hoặc người phụ trách',field('assignee') + ' · ' + due)
                     c.commit()
                     return self.redirect(path)
@@ -1131,7 +1130,8 @@ class Portal(BaseHTTPRequestHandler):
                 selected=pipeline.latest(c,current,mode,owner,agent_id) if granted else None
                 if not selected:
                     return self.send(409)
-                c.execute('INSERT OR REPLACE INTO task_drafts VALUES (?,?,?)',(task_id,owner,selected['output']))
+                c.execute('''INSERT OR REPLACE INTO task_drafts(job_id,email,content,assignment_version)
+                             VALUES (?,?,?,?)''',(task_id,owner,selected['output'],current['assignment_version']))
                 c.commit()
                 return self.redirect('/job/'+task_id)
             request=field('request')
@@ -1342,6 +1342,16 @@ class Portal(BaseHTTPRequestHandler):
                 return self.redirect('/integrations')
             elif service == 'native_reminders_off':
                 c.execute('DELETE FROM native_reminder_target WHERE id=1')
+                c.commit()
+                return self.redirect('/integrations')
+            elif service == 'native_reminder_confirm':
+                from native_reminders import confirm
+                c.execute('BEGIN IMMEDIATE')
+                actor=self.person(c)
+                if not actor or not access.is_owner(actor):
+                    return self.send(403)
+                if not confirm(c,field('reference'),field('message_id'),actor['email']):
+                    return self.send(409, page('Không thể xác nhận tin nhắc','<p>Kiểm tra mã đối soát và ID tin nhắn trong nhóm Telegram.</p>'))
                 c.commit()
                 return self.redirect('/integrations')
             else:
