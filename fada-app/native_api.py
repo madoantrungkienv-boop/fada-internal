@@ -80,7 +80,7 @@ def data(c,person,route,query,root):
         channel=pipeline.personal_channel(c,root,job['assignee']) if assigned or managed else None
         return dict(id=job['id'],title=job['title'],brief=job['brief'],status=job['status'],due=date_label(job['due']),dueValue=job['due'],
                     timing=due_state(job),assignee=job['assignee'],project=project['name'] if project else 'Dự án',
-                    revision=job['revision'],result=job['draft'],draft=draft,
+                    revision=job['revision'],assignmentVersion=job['assignment_version'],result=job['draft'],draft=draft,
                     assigned=assigned,managed=managed,editable=editable,files=files,reviews=reviews,mode=mode,
                     tools=tools,ai=ai['output'] if ai else None,
                     requiresPublish=bool(job['requires_publish']),approval=dict(approval) if approval else None,
