@@ -27,6 +27,16 @@ Portal SQLite đang ghi trạng thái nghiệp vụ. `native_tasks.py` tạo li�
 
 Chỉ chuyển nguồn ghi sau khi tác vụ import chạy lại an toàn, đối chiếu dữ liệu và quyền thành công, và mọi đường ghi từ Portal, UI Teams, agent tools và worker đều đi qua cùng một API nghiệp vụ. Trong giai đoạn chuyển tiếp, các trang task, Teams và link cũ vẫn mở dữ liệu Portal. Bản ghi liên kết phía GoClaw dùng để điều hướng.
 
+### Diễn tập nhập dữ liệu vào `team_tasks`
+
+`fada-app/tests/rehearse_team_tasks.sh` tạo hai database cô lập từ bản sao Gateway. Script chỉ đọc SQLite và PostgreSQL production để tạo bản sao. Database diễn tập phải có tên `fada_task_trial_*` và không được cấu hình cho Gateway đang phục vụ người dùng.
+
+- Tạo team theo dự án và task theo ID Portal trong tenant `fada`. UUID được sinh ổn định từ tenant và ID gốc. Trạng thái GoClaw phục vụ hiển thị cùng với trạng thái nghiệp vụ Fada, phiên bản bản nộp, phiên bản giao việc và hạn gốc. Giữ URL `/job/<id>` và lưu nguyên liên kết GoClaw cũ. Chưa gộp task thử với bản ghi GoClaw đã có liên kết.
+- Lưu từng hàng nguồn để đối chiếu và khôi phục, gồm nội dung bản nộp trong lịch sử, phản hồi và tác giả, nháp, phê duyệt, biên nhận, thứ tự tài liệu và toàn bộ byte của tệp. Đối chiếu sau khi đọc lại PostgreSQL. Bản ghi lịch sử cũ thiếu nội dung hoặc thiếu phiên bản được giữ theo đúng dữ liệu có sẵn. Credential và phiên người dùng nằm ngoài tập nhập task.
+- Nhập lại cùng snapshot phải cho kết quả giống nhau. Snapshot khác bị từ chối để tránh ghi đè. Bộ thử khôi phục dữ liệu công việc từ PostgreSQL về một bản SQLite riêng, giữ bảng tài khoản từ bộ dữ liệu mô phỏng, rồi kiểm tra các URL cũ và luồng Lead/Member trên bản khôi phục. Không gửi Telegram, đăng Facebook hoặc gọi model trong diễn tập.
+
+**Điều kiện chuyển nguồn ghi.** Cần một API nghiệp vụ chạy trực tiếp trên `team_tasks` và dữ liệu phụ trợ PostgreSQL. API cần giữ kiểm tra phân quyền và phiên bản trong cùng giao dịch ghi. Board, đường dẫn cũ, Teams, agent tools, xuất bản và worker phải đi qua API này. Đường ghi native GoClaw cần chặn hoặc chuyển tiếp các thao tác trên task nghiệp vụ Fada để giữ một nguồn ghi. Kiểm thử Lead/Member trên SQLite khôi phục xác nhận dữ liệu và đường rollback, chưa xác nhận bộ ghi PostgreSQL. Chỉ cắt chuyển sau khi toàn bộ luồng chạy trực tiếp trên PostgreSQL và có phương án đưa các thay đổi phát sinh sau cutover về hệ thống cũ nếu phải rollback.
+
 Workspace dùng chung phiên Portal cho Công việc, Chat, Agent, Skill, Memory, Vault và Teams. Chat và Memory thuộc riêng tài khoản. Vault hỗ trợ tài liệu văn bản cá nhân, công ty hoặc dự án. Quyền xem dự án được suy ra từ quyền quản lý hoặc task được giao. Memory cá nhân chỉ được đính vào lượt chạy của chủ tài khoản. Công cụ đọc task kiểm tra lại quyền và phiên bản tại Portal. Các phép tìm kiếm Vault/Memory bản này dùng nội dung văn bản, lập chỉ mục embedding của GoClaw nằm ngoài luồng Fada hiện tại.
 
 ## Phát hành
