@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import datetime
 
 from install_manager import AGENT_KEY
+from company_workspace import configured_tenant_id
 from native_gateway import Gateway, GatewayError, access, http
 from portal import ORIGIN, ROOT, db
 from telegram_worker import events
@@ -19,12 +20,15 @@ LABELS = {'assigned': 'Giao việc hoặc cập nhật hạn',
 
 def eligible_channels(root, port=PORT):
     token=access(root)
-    agents=http(port,token,'/v1/agents')['agents'] or []
-    agent=next((a for a in agents if a.get('agent_key')==AGENT_KEY),None)
+    tenant=configured_tenant_id()
+    agents=http(port,token,'/v1/agents',tenant=tenant)['agents'] or []
+    agent=next((a for a in agents if a.get('agent_key')==AGENT_KEY and
+                (not tenant or a.get('tenant_id')==tenant)),None)
     if not agent:
         return None,[]
-    channels=http(port,token,'/v1/channels/instances')['instances'] or []
-    return agent,[ch for ch in channels if ch.get('channel_type')=='telegram' and ch.get('agent_id')==agent['id'] and ch.get('enabled')]
+    channels=http(port,token,'/v1/channels/instances',tenant=tenant)['instances'] or []
+    return agent,[ch for ch in channels if ch.get('channel_type')=='telegram' and ch.get('agent_id')==agent['id']
+                  and ch.get('enabled') and (not tenant or ch.get('tenant_id')==tenant)]
 
 
 def reminder_items(conn, now, chat):
@@ -130,7 +134,7 @@ def run(now):
         agent,channels=eligible_channels(ROOT)
         if not agent or not any(ch['name']==binding['channel'] for ch in channels):
             return
-        with Gateway(PORT,access(ROOT),'system').session() as master:
+        with Gateway(PORT,access(ROOT),'system',configured_tenant_id()).session() as master:
             send_pending(conn,binding,now,master)
 
 

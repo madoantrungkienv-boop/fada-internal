@@ -9,6 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import portal
 from ai_lifecycle import gateway_port
 from company_workspace import enroll
+from install_manager import install
 from personal_tenants import TenantDirectory,private_id
 
 
@@ -30,8 +31,11 @@ def prepare():
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--write-config',action='store_true')
+    parser.add_argument('--manager',action='store_true')
     args=parser.parse_args()
     identifier=prepare()
+    if args.manager:
+        install(portal.ROOT,gateway_port(),identifier)
     if args.write_config:
         target=portal.ROOT/'company-tenant-id'
         if target.exists() and target.read_text().strip()!=identifier:

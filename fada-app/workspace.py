@@ -60,6 +60,16 @@ def migrate(db):
           tenant_id TEXT NOT NULL, owner TEXT NOT NULL, chat_id TEXT NOT NULL, version INTEGER NOT NULL,
           message TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY(tenant_id,owner,chat_id,version)
         );
+        CREATE TABLE IF NOT EXISTS company_knowledge (
+          tenant_id TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK(kind IN ('memory','vault')),
+          scope TEXT NOT NULL CHECK(scope IN ('private','company','project')),
+          project_id INTEGER, title TEXT NOT NULL, content TEXT NOT NULL, updated INTEGER NOT NULL,
+          PRIMARY KEY(tenant_id,id),
+          CHECK((scope='project')=(project_id IS NOT NULL)),
+          CHECK(kind!='memory' OR scope='private')
+        );
+        CREATE INDEX IF NOT EXISTS company_knowledge_lookup ON company_knowledge(tenant_id,kind,scope,owner,project_id);
         CREATE TABLE IF NOT EXISTS personal_ai_usage (
           run_id TEXT PRIMARY KEY, email TEXT NOT NULL, tenant_id TEXT NOT NULL, provider TEXT NOT NULL,
           model TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER NOT NULL, tokens INTEGER

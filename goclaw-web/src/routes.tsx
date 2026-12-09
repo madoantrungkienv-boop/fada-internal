@@ -1,6 +1,6 @@
 import { FadaLayout, useFadaSession } from "@/pages/fada/session";
 import { FadaPage } from "@/pages/fada/workspace";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Routes, Route, Navigate, Link, useLocation, useParams } from "react-router";
 import { AppLayout } from "@/components/layout/app-layout";
 import { RequireAuth } from "@/components/shared/require-auth";
@@ -176,6 +176,11 @@ function WorkspaceChatRoute() {
     : <ChatPage/>;
 }
 
+function WorkspaceResourceRoute({section,children}:{section:"memory"|"vault"|"teams";children:ReactNode}) {
+  const session=useFadaSession();
+  return session?.companyWorkspace?<FadaPage section={section}/>:children;
+}
+
 export function AppRoutes() {
   return (
     <ErrorBoundary>
@@ -226,8 +231,8 @@ export function AppRoutes() {
           <Route path={ROUTES.IMPORT_EXPORT} element={<RequireAdmin><ImportExportPage /></RequireAdmin>} />
           <Route path={ROUTES.BACKUP_RESTORE} element={<RequireAdmin><BackupRestorePage /></RequireAdmin>} />
           <Route path={ROUTES.AGENT_CODEX_POOL} element={<RequireAdmin><AgentCodexPoolPage /></RequireAdmin>} />
-          <Route path={ROUTES.TEAMS} element={<TeamsPage key="list" />} />
-          <Route path={ROUTES.TEAM_DETAIL} element={<TeamsPage key="detail" />} />
+          <Route path={ROUTES.TEAMS} element={<WorkspaceResourceRoute section="teams"><TeamsPage key="list"/></WorkspaceResourceRoute>} />
+          <Route path={ROUTES.TEAM_DETAIL} element={<WorkspaceResourceRoute section="teams"><TeamsPage key="detail"/></WorkspaceResourceRoute>} />
           <Route path={ROUTES.SESSIONS} element={<SessionsPage key="list" />} />
           <Route path={ROUTES.SESSION_DETAIL} element={<SessionsPage key="detail" />} />
           <Route path={ROUTES.CRON} element={<CronPage key="list" />} />
@@ -261,8 +266,8 @@ export function AppRoutes() {
           <Route path={ROUTES.CONTACTS} element={<ContactsPage />} />
           <Route path={ROUTES.APPROVALS} element={<ApprovalsPage />} />
           <Route path={ROUTES.PENDING_MESSAGES} element={<PendingMessagesPage />} />
-          <Route path={ROUTES.MEMORY} element={<MemoryPage />} />
-          <Route path={ROUTES.VAULT} element={<VaultPage />} />
+          <Route path={ROUTES.MEMORY} element={<WorkspaceResourceRoute section="memory"><MemoryPage/></WorkspaceResourceRoute>} />
+          <Route path={ROUTES.VAULT} element={<WorkspaceResourceRoute section="vault"><VaultPage/></WorkspaceResourceRoute>} />
           <Route path={ROUTES.KNOWLEDGE_GRAPH} element={<KnowledgeGraphPage />} />
         </Route>
 

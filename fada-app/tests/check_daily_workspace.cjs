@@ -23,6 +23,18 @@ async function login(browser, role) {
     await lead.getByRole("heading",{name:"Quá hạn",exact:true}).waitFor();
     await lead.getByRole("heading",{name:"Chờ duyệt",exact:true}).first().waitFor();
     await member.getByRole("heading",{name:"Việc của tôi",exact:true}).waitFor();
+    if(process.env.FADA_COMPANY_BROWSER){
+      for(const label of ["Chat","Agent","Skill","Memory","Vault","Teams"]){
+        await member.getByRole("navigation").getByRole("link",{name:label,exact:true}).waitFor();
+      }
+      await member.getByRole("navigation").getByRole("link",{name:"Memory",exact:true}).click();
+      await member.getByRole("heading",{name:"Bộ nhớ cá nhân",exact:true}).waitFor();
+      await member.getByLabel("Tiêu đề",{exact:true}).fill("Nháp riêng của Member");
+      await member.getByLabel("Nội dung",{exact:true}).fill("Bộ nhớ thử nghiệm");
+      await member.getByRole("button",{name:"Lưu",exact:true}).click();
+      await member.getByRole("heading",{name:"Nháp riêng của Member",exact:true}).waitFor();
+      await member.goto(base+"/work");
+    }
     assert.equal(await member.getByText("Tạo và giao việc",{exact:true}).count(),0);
 
     await lead.getByText("Tạo và giao việc",{exact:true}).click();
@@ -47,6 +59,12 @@ async function login(browser, role) {
     await member.getByLabel("Khóa OpenAI API").waitFor();
     await member.getByRole("button",{name:"Đăng nhập bằng OpenRouter"}).waitFor();
     await member.getByLabel("Kết quả hoặc link bàn giao").fill("Bản nộp thủ công");
+    if(process.env.FADA_COMPANY_BROWSER){
+      await member.getByRole("button",{name:"Lưu nháp",exact:true}).click();
+      await member.getByText("Đã lưu.",{exact:true}).waitFor();
+      await member.reload();
+      assert.equal(await member.getByLabel("Kết quả hoặc link bàn giao").inputValue(),"Bản nộp thủ công");
+    }
     await member.getByRole("button",{name:"Nộp kết quả",exact:true}).click();
     await member.getByText("Chờ duyệt",{exact:true}).waitFor();
     assert.equal(member.url(),task);

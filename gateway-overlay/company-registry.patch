@@ -163,3 +163,106 @@
  		CreatedAt: now,
  		UpdatedAt: now,
  	}
+--- a/internal/gateway/methods/send.go
++++ b/internal/gateway/methods/send.go
+@@ -49,11 +49,16 @@
+ 		return
+ 	}
+ 
+-	m.msgBus.PublishOutbound(bus.OutboundMessage{
++	message := bus.OutboundMessage{
+ 		Channel: params.Channel,
+ 		ChatID:  params.To,
+ 		Content: params.Message,
+-	})
++	}
++	if store.TenantSlugFromContext(ctx) == "fada" {
++		message.TenantID = store.TenantIDFromContext(ctx)
++		message.Metadata = map[string]string{"fada_tenant_checked": "1"}
++	}
++	m.msgBus.PublishOutbound(message)
+ 
+ 	client.SendResponse(protocol.NewOKResponse(req.ID, map[string]any{
+ 		"ok":      true,
+--- a/internal/channels/dispatch.go
++++ b/internal/channels/dispatch.go
+@@ -141,6 +141,14 @@
+ 	if !exists {
+ 		slog.Warn("unknown channel for outbound message", "channel", msg.Channel)
+ 		return
++	}
++
++	if msg.Metadata["fada_tenant_checked"] == "1" {
++		scoped, ok := channel.(interface{ TenantID() uuid.UUID })
++		if !ok || msg.TenantID == uuid.Nil || scoped.TenantID() != msg.TenantID {
++			slog.Warn("Fada outbound message dropped outside tenant scope")
++			return
++		}
+ 	}
+ 
+ 	kept, claimed := m.claimTempMedia(msg.Media)
+--- a/internal/providers/registry.go
++++ b/internal/providers/registry.go
+@@ -5,6 +5,7 @@
+ 	"fmt"
+ 	"io"
+ 	"log/slog"
++	"os"
+ 	"strings"
+ 	"sync"
+ 
+@@ -121,6 +122,10 @@
+ 	return r.GetForTenant(r.tenantFromContext(ctx), name)
+ }
+ 
++func (r *Registry) RequiresTenantProvider(tenantID uuid.UUID) bool {
++	return os.Getenv("GOCLAW_FADA_PERSONAL_ENABLED") == "1" && tenantID != uuid.Nil && tenantID != MasterTenantID
++}
++
+ // GetForTenant returns a provider by name for a specific tenant.
+ // Falls back to master tenant if not found for the given tenant.
+ func (r *Registry) GetForTenant(tenantID uuid.UUID, name string) (Provider, error) {
+@@ -132,6 +137,9 @@
+ 		if p, ok := r.providers[compoundKey(tenantID, name)]; ok {
+ 			return p, nil
+ 		}
++	}
++	if r.RequiresTenantProvider(tenantID) {
++		return nil, fmt.Errorf("tenant provider not found: %s", name)
+ 	}
+ 	// Fallback to master tenant
+ 	if p, ok := r.providers[compoundKey(MasterTenantID, name)]; ok {
+@@ -182,6 +190,9 @@
+ 		}
+ 	}
+ 
++	if r.RequiresTenantProvider(tenantID) {
++		return names
++	}
+ 	// Add master tenant providers (not already overridden)
+ 	for key := range r.providers {
+ 		if after, ok := strings.CutPrefix(key, masterPrefix); ok {
+--- a/internal/agent/resolver.go
++++ b/internal/agent/resolver.go
+@@ -169,6 +169,9 @@
+ 		// Resolve provider (tenant-aware: tries tenant-specific first, falls back to master)
+ 		provider, err := providerresolve.ResolveAgentProvider(deps.ProviderReg, ag)
+ 		if err != nil {
++			if deps.ProviderReg.RequiresTenantProvider(ag.TenantID) {
++				return nil, fmt.Errorf("configure a company provider for agent %s", agentKey)
++			}
+ 			// Fallback to any available provider for this tenant
+ 			names := deps.ProviderReg.ListForTenant(ag.TenantID)
+ 			if len(names) == 0 {
+--- a/internal/providerresolve/agent_provider.go
++++ b/internal/providerresolve/agent_provider.go
+@@ -59,6 +59,9 @@
+ 	if registry == nil || agent == nil {
+ 		return baseProvider, nil
+ 	}
++	if registry.RequiresTenantProvider(agent.TenantID) {
++		return baseProvider, nil
++	}
+ 	fallbackCfg := agent.ParseModelFallback()
+ 	if fallbackCfg == nil {
+ 		return baseProvider, nil

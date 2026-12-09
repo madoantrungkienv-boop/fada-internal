@@ -25,6 +25,7 @@ import ai_login
 import account_password
 import ai_lifecycle
 import company_chat
+import company_knowledge
 from company_inference import ModelUnavailable
 from company_workspace import configured_tenant_id,enroll
 from personal_tenants import TenantDirectory,TenantProvisionError
@@ -774,6 +775,21 @@ class Portal(BaseHTTPRequestHandler):
             person = self.person(c)
             if not person:
                 return self.send(403)
+            knowledge=re.fullmatch(r'/ai/(memory|vault)(?:/([a-f0-9]{32}))?',path)
+            if knowledge:
+                kind,item=knowledge.groups()
+                c.execute('BEGIN IMMEDIATE')
+                person=self.person(c)
+                try:
+                    saved=company_knowledge.save(c,person,kind,item,field('title'),field('content'),
+                                                 field('scope') or 'private',field('project'))
+                except LookupError:
+                    return self.send(404)
+                except PermissionError:
+                    return self.send(403)
+                except ValueError:
+                    return self.send(400,page('Kiểm tra tiêu đề và nội dung',''))
+                return self.redirect('/'+kind+'?item='+saved)
             if path=='/ai/chat':
                 try:
                     answer=company_chat.send(c,ROOT,person,field('chat'),field('agent'),field('message'),authorize=self.person)

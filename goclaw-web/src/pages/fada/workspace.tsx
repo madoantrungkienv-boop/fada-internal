@@ -311,10 +311,70 @@ function CompanyChat() {
   </Shell>;
 }
 
-const pages={board:Board,task:Task,chat:CompanyChat,projects:Projects,members:Members,report:Report,account:Account,ai:Connection,channel:ChannelPage,integrations:Integrations};
+function Knowledge({kind}:{kind:"memory"|"vault"}) {
+  const {search}=useLocation();
+  const params=new URLSearchParams(search);
+  const requested=params.get("item")??"";
+  const selected=/^[a-f0-9]{32}$/.test(requested)?requested:"";
+  const base="/"+kind;
+  type Entry={id:string;title:string;content:string;scope:string;project_id?:number;editable:boolean};
+  const {data,error,reload}=useFadaData<{items:Entry[];projects:Project[];company:boolean}>(kind+(selected?"/"+selected:""));
+  const action=useAction(reload);
+  if(!data)return <Waiting error={error}/>;
+  const item=selected?data.items[0]:undefined;
+  const label=kind==="memory"?"Bộ nhớ cá nhân":"Vault";
+  const scopes:Record<string,string>={private:"Cá nhân",company:"Công ty",project:"Dự án"};
+  return <Shell title={label}><Status action={action}/>
+    {selected?<Go to={base}>← Về {label}</Go>:<form action={base} className="flex flex-wrap items-end gap-2">
+      <Field label="Tìm theo tiêu đề hoặc nội dung"><Input name="q" defaultValue={params.get("q")??""} maxLength={100}/></Field>
+      <Button variant="outline">Tìm</Button>
+    </form>}
+    {item&&<Panel title={item.title}><p className="text-sm text-muted-foreground">{scopes[item.scope]}</p><Result text={item.content}/></Panel>}
+    {!selected&&<Panel title={kind==="memory"?"Ghi chú của tôi":"Tài liệu có quyền truy cập"}>
+      {data.items.length?data.items.map(entry=><div key={entry.id} className="space-y-1 border-b pb-2 last:border-0">
+        <Go to={base+"?item="+entry.id}>{entry.title}</Go>
+        <p className={cell+" text-sm text-muted-foreground"}>{scopes[entry.scope]} · {entry.content}</p>
+      </div>):<p className="text-sm text-muted-foreground">Chưa có nội dung.</p>}
+    </Panel>}
+    {(!item||item.editable)&&<Panel title={item?"Chỉnh sửa":kind==="memory"?"Thêm ghi chú":"Thêm tài liệu"}>
+      <Form path={"/ai/"+kind+(selected?"/"+selected:"")} action={action} key={selected}>
+        <Field label="Tiêu đề"><Input name="title" defaultValue={item?.title} maxLength={140} required/></Field>
+        <Field label="Nội dung"><Textarea name="content" defaultValue={item?.content} maxLength={16000} rows={6} required/></Field>
+        {item?<><input type="hidden" name="scope" value={item.scope}/>{item.project_id&&<input type="hidden" name="project" value={item.project_id}/>}</>
+        :kind==="vault"&&(data.company||data.projects.length>0)&&<div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Phạm vi"><select className={selectStyle} name="scope"><option value="private">Cá nhân</option>
+            {data.company&&<option value="company">Công ty</option>}{data.projects.length>0&&<option value="project">Dự án</option>}
+          </select></Field>
+          {data.projects.length>0&&<Field label="Dự án khi chia sẻ theo dự án"><select className={selectStyle} name="project">
+            <option value="">Chọn dự án</option>{data.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          </select></Field>}
+        </div>}
+        <Button disabled={action.busy}>Lưu</Button>
+      </Form>
+    </Panel>}
+  </Shell>;
+}
+
+function WorkspaceTeams() {
+  const {id}=useParams();
+  type Teams={projects?:{id:string;name:string}[];project?:string;tasks?:{id:string;title:string;status:string;due:string}[]};
+  const {data,error}=useFadaData<Teams>(id?"teams/"+id:"teams");
+  if(!data)return <Waiting error={error}/>;
+  return <Shell title={data.project??"Teams"}>
+    {id&&<Go to="/teams">← Teams</Go>}
+    {id?<Panel title="Công việc dự án">{data.tasks?.length?data.tasks.map(task=><div key={task.id} className="flex flex-wrap justify-between gap-2">
+      <Go to={"/work/tasks/"+task.id}>{task.title}</Go><span className="text-sm text-muted-foreground">{task.status} · {task.due}</span>
+    </div>):<p className="text-sm text-muted-foreground">Chưa có công việc được cấp quyền.</p>}</Panel>
+    :<Panel title="Dự án của tôi">{data.projects?.length?data.projects.map(project=><div key={project.id}><Go to={"/teams/"+project.id}>{project.name}</Go></div>)
+      :<p className="text-sm text-muted-foreground">Chưa có dự án được cấp quyền.</p>}</Panel>}
+  </Shell>;
+}
+
+const pages={board:Board,task:Task,chat:CompanyChat,teams:WorkspaceTeams,projects:Projects,members:Members,report:Report,account:Account,ai:Connection,channel:ChannelPage,integrations:Integrations};
 export function FadaPage({section}:{section?:string}) {
   const params=useParams();
   const page=section??params.section??"board";
+  if(page==="memory"||page==="vault")return <Knowledge kind={page} key={page}/>;
   if(page==="agents"||page==="skills")return <PersonalTool category={page} key={page}/>;
   if(page==="task"&&params.id)return <Task id={params.id} key={params.id}/>;
   if(page==="task"||!Object.prototype.hasOwnProperty.call(pages,page))return <Waiting error="Không tìm thấy mục này."/>;

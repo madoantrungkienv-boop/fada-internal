@@ -3,6 +3,7 @@ import json
 import secrets
 import sys
 import zipfile
+from functools import partial
 from pathlib import Path
 
 from native_gateway import access, http
@@ -26,18 +27,20 @@ trả về NO_REPLY. GoClaw tự chuyển đầu ra đến nhóm đã cấu hìn
 """
 
 
-def install(root, port):
+def install(root, port, tenant=None):
     token = access(root)
-    agents = http(port,token,'/v1/agents')['agents'] or []
-    agent = next((a for a in agents if a.get('agent_key')==AGENT_KEY),None)
+    scoped=partial(http,port,token,tenant=tenant)
+    agents = scoped('/v1/agents')['agents'] or []
+    agent = next((a for a in agents if a.get('agent_key')==AGENT_KEY and
+                  (not tenant or a.get('tenant_id')==tenant)),None)
     if agent is None:
-        agent = http(port,token,'/v1/agents',{'agent_key':AGENT_KEY,'display_name':'Quản lý Fada',
-            'agent_type':'predefined','provider':'openai','model':'gpt-4.1-mini','summon':False,
+        agent = scoped('/v1/agents',{'agent_key':AGENT_KEY,'display_name':'Quản lý Fada',
+            'agent_type':'predefined','provider':'fada-company' if tenant else 'openai','model':'gpt-4.1-mini','summon':False,
             'agent_description':'Nhắc công việc nội bộ theo lịch của Fada và channel do quản trị viên gắn.',
             'tools_config':{'allow':['skill_search','read_file'],'deny':['exec','team_tasks','web_fetch']},
             'memory_config':{'enabled':False}})
         agent = agent.get('agent',agent)
-    skills = http(port,token,'/v1/skills')['skills'] or []
+    skills = scoped('/v1/skills')['skills'] or []
     skill = next((s for s in skills if s.get('slug')==SKILL_SLUG),None)
     if skill is None:
         buffer=io.BytesIO()
@@ -46,13 +49,13 @@ def install(root, port):
         boundary=secrets.token_hex(16)
         multipart=(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{SKILL_SLUG}.zip"\r\n'
                    'Content-Type: application/zip\r\n\r\n').encode()+buffer.getvalue()+f'\r\n--{boundary}--\r\n'.encode()
-        response=http(port,token,'/v1/skills/upload',multipart,'multipart/form-data; boundary='+boundary)
-        skill=next((s for s in (http(port,token,'/v1/skills')['skills'] or []) if s.get('slug')==SKILL_SLUG),None)
+        response=scoped('/v1/skills/upload',multipart,'multipart/form-data; boundary='+boundary)
+        skill=next((s for s in (scoped('/v1/skills')['skills'] or []) if s.get('slug')==SKILL_SLUG),None)
         if skill is None:
             skill=response.get('skill',response)
-    grants=http(port,token,f'/v1/skills/{skill["id"]}/grants/agent').get('grants') or []
+    grants=scoped(f'/v1/skills/{skill["id"]}/grants/agent').get('grants') or []
     if not any(str(g.get('agent_id'))==str(agent['id']) for g in grants):
-        http(port,token,f'/v1/skills/{skill["id"]}/grants/agent',{'agent_id':agent['id']})
+        scoped(f'/v1/skills/{skill["id"]}/grants/agent',{'agent_id':agent['id']})
     print(json.dumps({'agent':AGENT_KEY,'agent_id':agent['id'],'skill':SKILL_SLUG}))
 
 
