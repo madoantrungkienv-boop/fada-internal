@@ -11,6 +11,7 @@ import (
 	"github.com/nextlevelbuilder/goclaw/internal/permissions"
 	"github.com/nextlevelbuilder/goclaw/internal/providerresolve"
 	"github.com/nextlevelbuilder/goclaw/internal/providers"
+	"github.com/nextlevelbuilder/goclaw/internal/store"
 	"github.com/nextlevelbuilder/goclaw/internal/store/pg"
 )
 
@@ -32,14 +33,18 @@ func isFadaPersonalCapability(auth authResult, now time.Time) bool {
 
 type FadaPersonalHandler struct {
 	personal fadaPersonalProviders
+	keys     store.APIKeyStore
 }
 
-func NewFadaPersonalHandler(personal fadaPersonalProviders) *FadaPersonalHandler {
-	return &FadaPersonalHandler{personal: personal}
+func NewFadaPersonalHandler(personal fadaPersonalProviders, keys store.APIKeyStore) *FadaPersonalHandler {
+	return &FadaPersonalHandler{personal: personal, keys: keys}
 }
 
 func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
-	bind := func(pattern string, handler http.HandlerFunc) {
+	if h.keys == nil {
+		return
+	}
+	bind := func(pattern string, handler func(http.ResponseWriter, *http.Request, func(context.Context) bool)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			auth := resolveAuth(r)
@@ -47,7 +52,21 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "personal model scope is unavailable"})
 				return
 			}
-			handler(w, r.WithContext(enrichContext(r.Context(), r, auth)))
+			authorize := func(ctx context.Context) bool {
+				// The standard auth cache can outlive a revocation event.
+				key, err := h.keys.Get(ctx, auth.KeyData.ID)
+				if err != nil || key == nil || key.OwnerID != auth.KeyData.OwnerID || key.KeyHash != auth.KeyData.KeyHash {
+					return false
+				}
+				checked := auth
+				checked.KeyData = key
+				return isFadaPersonalCapability(checked, time.Now())
+			}
+			if !authorize(r.Context()) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "personal model scope is unavailable"})
+				return
+			}
+			handler(w, r.WithContext(enrichContext(r.Context(), r, auth)), authorize)
 		})
 	}
 	input := func(w http.ResponseWriter, r *http.Request, dest any) bool {
@@ -67,11 +86,11 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, value)
 	}
 	const base = "/v1/fada-runtime/personal"
-	bind("GET "+base, func(w http.ResponseWriter, r *http.Request) {
+	bind("GET "+base, func(w http.ResponseWriter, r *http.Request, _ func(context.Context) bool) {
 		ref, err := h.personal.ReadFadaPersonalProvider(r.Context())
 		send(w, ref, err)
 	})
-	bind("PUT "+base, func(w http.ResponseWriter, r *http.Request) {
+	bind("PUT "+base, func(w http.ResponseWriter, r *http.Request, _ func(context.Context) bool) {
 		var body struct {
 			DisplayName string `json:"display_name"`
 			Kind        string `json:"kind"`
@@ -84,7 +103,7 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		ref, err := h.personal.SetFadaPersonalProvider(r.Context(), body.DisplayName, body.Kind, body.Credential, body.Generation)
 		send(w, ref, err)
 	})
-	bind("POST "+base+"/revoke", func(w http.ResponseWriter, r *http.Request) {
+	bind("POST "+base+"/revoke", func(w http.ResponseWriter, r *http.Request, _ func(context.Context) bool) {
 		var body struct {
 			Generation int64 `json:"generation"`
 		}
@@ -93,7 +112,7 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		}
 		send(w, map[string]bool{"revoked": true}, h.personal.RevokeFadaPersonalProvider(r.Context(), body.Generation))
 	})
-	bind("POST "+base+"/run", func(w http.ResponseWriter, r *http.Request) {
+	bind("POST "+base+"/run", func(w http.ResponseWriter, r *http.Request, authorize func(context.Context) bool) {
 		var body struct {
 			ProviderID uuid.UUID `json:"provider_id"`
 			Generation int64     `json:"generation"`
@@ -103,7 +122,7 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		if !input(w, r, &body) {
 			return
 		}
-		response, err := providerresolve.RunFadaPersonalChat(r.Context(), h.personal, body.ProviderID, body.Generation,
+		response, err := providerresolve.RunFadaPersonalChat(r.Context(), h.personal, authorize, body.ProviderID, body.Generation,
 			body.Model, []providers.Message{{Role: "user", Content: body.Prompt}})
 		if err != nil {
 			send(w, nil, err)

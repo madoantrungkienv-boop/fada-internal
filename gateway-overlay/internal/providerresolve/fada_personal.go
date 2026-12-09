@@ -32,8 +32,8 @@ func (t fadaRunTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // RunFadaPersonalChat is an explicit, tool-free inference entry point. It never
 // consults the company registry or the agent's model fallback. The caller must
 // use authenticated actor context and validate the task again before storing output.
-func RunFadaPersonalChat(ctx context.Context, credentials FadaCredentialStore, id uuid.UUID, generation int64, model string, messages []providers.Message) (*providers.ChatResponse, error) {
-	if credentials == nil || id == uuid.Nil || generation <= 0 || len(model) > 128 ||
+func RunFadaPersonalChat(ctx context.Context, credentials FadaCredentialStore, authorize func(context.Context) bool, id uuid.UUID, generation int64, model string, messages []providers.Message) (*providers.ChatResponse, error) {
+	if credentials == nil || authorize == nil || !authorize(ctx) || id == uuid.Nil || generation <= 0 || len(model) > 128 ||
 		!fadaPersonalModel.MatchString(model) || len(messages) == 0 {
 		return nil, ErrFadaPersonalUnavailable
 	}
@@ -42,6 +42,9 @@ func RunFadaPersonalChat(ctx context.Context, credentials FadaCredentialStore, i
 		return nil, ErrFadaPersonalUnavailable
 	}
 	recheck := func(ctx context.Context) error {
+		if !authorize(ctx) {
+			return ErrFadaPersonalUnavailable
+		}
 		currentBase, currentKey, err := credentials.LoadFadaPersonalCredential(ctx, id, generation)
 		if err != nil || currentBase != base || currentKey != key {
 			return ErrFadaPersonalUnavailable

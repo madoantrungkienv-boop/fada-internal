@@ -10,6 +10,14 @@ from personal_tenants import (
 from scoped_gateway import lease
 
 
+def configured_tenant_id():
+    value=os.environ.get('FADA_COMPANY_TENANT_ID','')
+    try:
+        return private_id(value) if value else None
+    except (ValueError,TypeError) as error:
+        raise TenantProvisionError('Company tenant configuration is invalid') from error
+
+
 def verified_scope(db,directory,email,configured):
     if not active_actor(db,email,ROLES):
         raise TenantProvisionError('An active Fada account is required')
@@ -31,13 +39,14 @@ def verified_scope(db,directory,email,configured):
 
 @contextmanager
 def company_lease(db,root,port,email,*,authorize):
-    if not authorize(db):
-        raise TenantProvisionError('Fada session is unavailable')
-    scope=verified_scope(db,TenantDirectory(root,port),email,
-                         os.environ.get('FADA_COMPANY_TENANT_ID',''))
-    if not authorize(db):
-        raise TenantProvisionError('Fada session is unavailable')
-    with lease(root,port,scope,name='fada-company-runtime') as call:
-        if not authorize(db):
+    def verify_session():
+        person=authorize(db)
+        if not person or person['email']!=email:
             raise TenantProvisionError('Fada session is unavailable')
+
+    verify_session()
+    scope=verified_scope(db,TenantDirectory(root,port),email,configured_tenant_id())
+    verify_session()
+    with lease(root,port,scope,name='fada-company-runtime') as call:
+        verify_session()
         yield scope,call

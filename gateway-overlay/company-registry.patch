@@ -124,7 +124,7 @@
  	server.SetRuntimeLogsHandler(httpapi.NewRuntimeLogsHandler(logTee))
 +	if os.Getenv("GOCLAW_FADA_PERSONAL_ENABLED") == "1" {
 +		if owned, ok := pgStores.Providers.(*pg.PGProviderStore); ok {
-+			server.SetFadaPersonalHandler(httpapi.NewFadaPersonalHandler(owned))
++			server.SetFadaPersonalHandler(httpapi.NewFadaPersonalHandler(owned, pgStores.APIKeys))
 +		}
 +	}
  	pairingMethods, heartbeatMethods, chatMethods, cfgPermsMethods := registerAllMethods(server, agentRouter, pgStores.Sessions, pgStores.Tracing, pgStores.RunTimeline, pgStores.Cron, pgStores.Pairing, cfg, cfgPath, workspace, dataDir, msgBus, execApprovalMgr, pgStores.Agents, pgStores.Skills, pgStores.ConfigSecrets, pgStores.Teams, pgStores.AgentLinks, contextFileInterceptor, logTee, pgStores.Heartbeats, pgStores.ConfigPermissions, pgStores.SystemConfigs, pgStores.Tenants, pgStores.SkillTenantCfgs, audioMgr, usageCapSvc, providerRegistry, teamWorkEmbedder)
