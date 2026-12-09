@@ -1367,7 +1367,7 @@ class Portal(BaseHTTPRequestHandler):
 <label>Nhập lại mật khẩu mới<input type="password" name="confirm" minlength="12" maxlength="256" autocomplete="new-password" required></label>
 <button>Đặt lại mật khẩu</button></form><p>{RECOVERY_LINK}</p><p><a href="/join">Về đăng nhập</a></p>'''
         body+='''<script>const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token)){document.querySelector('input[name="key"]').value=token;history.replaceState(null,'',location.pathname)}</script>'''
-        return self.send(status,page('Đặt lại mật khẩu',body),[('Referrer-Policy','no-referrer')])
+        return self.send(status,page('Đặt lại mật khẩu',body))
 
     def reset_password(self,key,new,confirm):
         expired='Link đã hết hạn hoặc đã được dùng. Hãy yêu cầu link mới.'
