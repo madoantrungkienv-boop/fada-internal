@@ -9,7 +9,7 @@ Cập nhật ngày 09/12/2026 theo giờ Việt Nam. [PR #1](https://github.com/
 | Telegram · Mẫu cố định | Kiểm thử mẫu, topic, đổi hạn và giao lại, timeout không rõ kết quả, restart, chống worker gửi trùng, xác nhận thủ công và audit đã qua với transport mô phỏng. Edge xác nhận Owner có thể đối soát, Lead và Member nhận 403 khi gọi API đối soát. Gateway staging đã xác nhận RPC `send` tồn tại qua yêu cầu thiếu tham số, không gửi tin. | Cần bot và nhóm Telegram staging riêng để xác nhận tin thực nhận, topic hiển thị và đối soát bằng ID thật. |
 | Phân quyền | Đạt trên Edge với Owner, Lead, Member A, Member B và khách. Qua HTTP và WebSocket, các hành động trái quyền bị chặn và socket cũ đóng sau khoảng một giây khi thu hồi phiên. | — |
 | Sao lưu và phục hồi | SQLite đã kiểm tra integrity, chạy nghiệp vụ trên bản sao và quay lại dữ liệu gốc. Nginx staging đã chuyển sang Portal chạy bản khôi phục rồi quay lại upstream cũ. Xác minh đăng nhập và dữ liệu qua cả ba bước. PostgreSQL khôi phục được vào database riêng với 99 bảng. Gateway GoClaw mới đã chạy với database và 314 tệp volume phục hồi. Bộ kiểm thử tenant và luồng công việc đã qua trên gateway này. | — |
-| Production | Dùng script triển khai riêng cho Fada và kiểm tra đăng nhập trên domain thật. | Đối chiếu commit đã triển khai và trạng thái domain trong bàn giao phát hành. |
+| Production | Bản `b9ad7f8` đã chạy trên [Fada](https://fada.mkstudio.io.vn). Edge đã đăng nhập bằng tài khoản kiểm tra một lần và hiển thị bảng Việc của tôi. Portal và timer đang hoạt động. GoClaw hiện tại trả HTTP 200. Kiểm tra checksum sao lưu SQLite, PostgreSQL và volume đã đạt. | — |
 
 ## Truy cập staging qua SSH tunnel
 
