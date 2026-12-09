@@ -9,6 +9,7 @@ from access_policy import ROLES, audit
 from native_gateway import GatewayError, identity
 from personal_tenants import PersonalTenant, active_actor, private_id
 from scoped_gateway import lease
+from company_workspace import configured_tenant_id,revoke_generation
 from task_pipeline import StaleRun
 
 
@@ -74,10 +75,33 @@ def bump(c,email):
                  ON CONFLICT(email) DO UPDATE SET epoch=epoch+1''',(email,))
 
 
-def disconnect(c,email,*,actor=None):
-    before=connection(c,email)
+def rotate(c,email):
+    tenant=configured_tenant_id()
+    if tenant:
+        c.execute('''INSERT INTO company_provider_revocations VALUES (?,?,?)
+                     ON CONFLICT(tenant_id,email) DO UPDATE SET generation=max(generation,excluded.generation)''',
+                  (tenant,email,epoch(c,email)+1))
     bump(c,email)
     retire(c,email)
+
+
+def cleanup_company(c,root,*,email=None):
+    sql='SELECT * FROM company_provider_revocations'
+    rows=c.execute(sql+(' WHERE email=?' if email else '')+' ORDER BY rowid LIMIT 24',
+                   (email,) if email else ()).fetchall()
+    for row in rows:
+        if not revoke_generation(root,gateway_port(),row['tenant_id'],row['email'],row['generation']):
+            continue
+        with c:
+            c.execute('DELETE FROM company_provider_revocations WHERE tenant_id=? AND email=? AND generation=?',
+                      (row['tenant_id'],row['email'],row['generation']))
+    return all(not c.execute('SELECT 1 FROM company_provider_revocations WHERE tenant_id=? AND email=?',
+                             (row['tenant_id'],row['email'])).fetchone() for row in rows)
+
+
+def disconnect(c,email,*,actor=None):
+    before=connection(c,email)
+    rotate(c,email)
     c.execute('DELETE FROM ai_connections WHERE email=?',(email,))
     c.execute('DELETE FROM ai_login_states WHERE email=?',(email,))
     if actor and before:
@@ -86,6 +110,7 @@ def disconnect(c,email,*,actor=None):
 
 def cleanup(c,root,*,email=None):
     """Retry without dropping pending work on a gateway error."""
+    cleanup_company(c,root,email=email)
     sql='SELECT * FROM personal_ai_resources WHERE retired=1'
     rows=c.execute(sql+(' AND email=?' if email else '')+' ORDER BY rowid LIMIT 24',(email,) if email else ()).fetchall()
     for row in rows:

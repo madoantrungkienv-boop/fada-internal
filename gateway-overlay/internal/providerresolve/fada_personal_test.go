@@ -22,7 +22,7 @@ func (f fadaTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retur
 
 func TestFadaPersonalRevokedCredentialStopsBeforeDispatch(t *testing.T) {
 	_, err := RunFadaPersonalChat(context.Background(), fadaRevokedCredential{}, func(context.Context) bool { return true }, uuid.New(), 1, "openai/gpt-4.1-mini",
-		[]providers.Message{{Role: "user", Content: "test"}})
+		[]providers.Message{{Role: "user", Content: "test"}}, nil)
 	if !errors.Is(err, ErrFadaPersonalUnavailable) {
 		t.Fatalf("revoked credential returned %v", err)
 	}

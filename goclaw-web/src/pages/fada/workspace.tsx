@@ -202,17 +202,18 @@ function Account() {
 }
 
 function Connection() {
-  const {data,error,reload}=useFadaData<{provider?:string;model?:string;notes?:string;cleanupPending?:boolean}>("connection");
+  const {data,error,reload}=useFadaData<{provider?:string;model?:string;notes?:string;display_name?:string;cleanupPending?:boolean}>("connection");
   const action=useAction(reload);
   const outcome=new URLSearchParams(useLocation().search).get("connection");
   if(!data)return <Waiting error={error}/>;
   return <Shell title="Tài khoản AI cá nhân"><Status action={action}/>
-    {outcome&&<p role="status">{outcome==="ok"?"Đã xác nhận kết nối.":"Chưa kết nối được. Hãy thử lại."}</p>}
+    {outcome&&<p role="status">{outcome==="ok"?"Đã xác nhận kết nối.":outcome==="pending"?"Đã lưu kết nối. Đang thu hồi khóa AI cũ.":"Chưa kết nối được. Hãy thử lại."}</p>}
     <Panel title="Nhà cung cấp"><p>{data.provider==="openrouter"?"Đã lưu kết nối OpenRouter":data.provider==="openai"?"Đã lưu cấu hình OpenAI API":"Chưa kết nối"}</p>
       {data.cleanupPending&&<p role="status">Kết nối cũ đã bị chặn. GoClaw đang dọn tài nguyên của khóa cũ.</p>}
       <Button disabled={action.busy} onClick={()=>void action.send("/ai",{action:"openrouter"})}>Đăng nhập bằng OpenRouter</Button>
       <Form path="/ai" action={action}><input type="hidden" name="action" value={data.provider==="openrouter"?"settings":"save"}/>
         {data.provider!=="openrouter"&&<Field label="Khóa OpenAI API"><Input type="password" name="key" autoComplete="off"/></Field>}
+        <Field label="Tên hiển thị"><Input name="display_name" defaultValue={data.display_name??"Model cá nhân"} maxLength={120}/></Field>
         <Field label="Mô hình"><Input name="model" defaultValue={data.model??"gpt-4.1-mini"} required/></Field>
         <Field label="Ghi chú cá nhân"><Textarea name="notes" maxLength={6000} defaultValue={data.notes}/></Field>
         <Button disabled={action.busy}>Lưu cấu hình</Button>
@@ -277,7 +278,40 @@ function Integrations() {
   </Shell>;
 }
 
-const pages={board:Board,task:Task,projects:Projects,members:Members,report:Report,account:Account,ai:Connection,channel:ChannelPage,integrations:Integrations};
+function CompanyChat() {
+  const {sessionKey:id}=useParams();
+  type Chat = {threads:{id:string;title:string}[];agents:{id:string;name:string}[];connected:boolean;
+    thread?:{id:string;title:string;agent_id:string;version:number};turns?:{message:string;answer:string}[]};
+  const {data,error,reload}=useFadaData<Chat>(id?"chat/"+id:"chat");
+  const action=useAction(reload);
+  if(!data)return <Waiting error={error}/>;
+  const canSend=data.connected && (data.thread?data.agents.some(agent=>agent.id===data.thread?.agent_id):data.agents.length>0);
+  return <Shell title="Trò chuyện">
+    <Status action={action}/>
+    <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)]">
+      <Panel title="Lịch sử của tôi">
+        <Go to="/chat">Cuộc trò chuyện mới</Go>
+        {data.threads.map(thread=><div className={cell} key={thread.id}><Go to={"/chat/"+thread.id}>{thread.title}</Go></div>)}
+      </Panel>
+      <Panel title={data.thread?.title??"Cuộc trò chuyện mới"}>
+        {data.turns?.map((turn,index)=><div className="space-y-2 rounded-md border p-3" key={index}>
+          <strong>Bạn</strong><Result text={turn.message}/><strong>Agent</strong><Result text={turn.answer}/>
+        </div>)}
+        {!data.connected&&<Go to="/work/ai">Kết nối model cá nhân</Go>}
+        {data.connected&&!canSend&&<Go to="/agents">Tạo hoặc chọn agent cá nhân</Go>}
+        {canSend&&<Form key={data.thread?.version??0} path="/ai/chat" action={action}>
+          {id?<input type="hidden" name="chat" value={id}/>:<Field label="Agent">
+            <select className={selectStyle} name="agent" required>{data.agents.map(agent=><option key={agent.id} value={agent.id}>{agent.name}</option>)}</select>
+          </Field>}
+          <Field label="Tin nhắn"><Textarea name="message" rows={3} maxLength={12000} required/></Field>
+          <Button disabled={action.busy}>{action.busy?"Đang xử lý…":"Gửi"}</Button>
+        </Form>}
+      </Panel>
+    </div>
+  </Shell>;
+}
+
+const pages={board:Board,task:Task,chat:CompanyChat,projects:Projects,members:Members,report:Report,account:Account,ai:Connection,channel:ChannelPage,integrations:Integrations};
 export function FadaPage({section}:{section?:string}) {
   const params=useParams();
   const page=section??params.section??"board";

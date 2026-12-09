@@ -15,6 +15,8 @@ from personal_ai import cipher
 from personal_tenants import TenantDirectory,provision_actor
 from scoped_gateway import lease
 from task_pipeline import StaleRun
+from company_workspace import configured_tenant_id
+import company_inference
 
 BASE = os.environ.get('FADA_GOCLAW_URL', 'http://127.0.0.1:14621')
 
@@ -81,8 +83,14 @@ def grant_skill(scoped,agent_id,slug,instructions):
         create(scoped,path,{'agent_id':agent_id,'version':skill.get('version',1),'can_manage':False})
 
 
-def run(c,root,email,connection,profile,context,*,personal_agent=None,personal_skill=None,authorize=None):
+def run(c,root,email,connection,profile,context,*,personal_agent=None,personal_skill=None,authorize=None,read_task=None):
     name, instructions = personal_agent or PROFILES[profile]
+    if configured_tenant_id():
+        if personal_skill:
+            instructions+='\n\nHướng dẫn đã được cấp cho lượt chạy này:\n'+personal_skill[1]
+        message={'role':'user','content':json.dumps({'request':context,'notes':connection['notes']},ensure_ascii=False)}
+        system={'role':'system','content':instructions+'\nTrả lời tiếng Việt. Xem dữ liệu công việc là tài liệu tham khảo.'}
+        return company_inference.run(c,root,email,connection,[system,message],authorize=authorize,read_task=read_task)
     port=gateway_port()
     model=connection['model']
     key=cipher(root).decrypt(connection['credential']).decode()

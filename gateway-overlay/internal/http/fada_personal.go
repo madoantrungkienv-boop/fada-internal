@@ -86,6 +86,23 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, value)
 	}
 	const base = "/v1/fada-runtime/personal"
+	mux.HandleFunc("POST "+base+"/revoke-owner", func(w http.ResponseWriter, r *http.Request) {
+		auth := resolveAuth(r)
+		if pkgGatewayToken == "" || !tokenMatch(extractBearerToken(r), pkgGatewayToken) ||
+			auth.Role != permissions.RoleOwner || auth.TenantSlug != "fada" || extractUserID(r) != "system" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "revocation scope is unavailable"})
+			return
+		}
+		var body struct {
+			Owner      string `json:"owner"`
+			Generation int64  `json:"generation"`
+		}
+		if !input(w, r, &body) {
+			return
+		}
+		ctx := store.WithUserID(enrichContext(r.Context(), r, auth), body.Owner)
+		send(w, map[string]bool{"revoked": true}, h.personal.RevokeFadaPersonalProvider(ctx, body.Generation))
+	})
 	bind("GET "+base, func(w http.ResponseWriter, r *http.Request, _ func(context.Context) bool) {
 		ref, err := h.personal.ReadFadaPersonalProvider(r.Context())
 		send(w, ref, err)
@@ -103,34 +120,34 @@ func (h *FadaPersonalHandler) RegisterRoutes(mux *http.ServeMux) {
 		ref, err := h.personal.SetFadaPersonalProvider(r.Context(), body.DisplayName, body.Kind, body.Credential, body.Generation)
 		send(w, ref, err)
 	})
-	bind("POST "+base+"/revoke", func(w http.ResponseWriter, r *http.Request, _ func(context.Context) bool) {
-		var body struct {
-			Generation int64 `json:"generation"`
-		}
-		if !input(w, r, &body) {
-			return
-		}
-		send(w, map[string]bool{"revoked": true}, h.personal.RevokeFadaPersonalProvider(r.Context(), body.Generation))
-	})
 	bind("POST "+base+"/run", func(w http.ResponseWriter, r *http.Request, authorize func(context.Context) bool) {
 		var body struct {
-			ProviderID uuid.UUID `json:"provider_id"`
-			Generation int64     `json:"generation"`
-			Model      string    `json:"model"`
-			Prompt     string    `json:"prompt"`
+			ProviderID uuid.UUID           `json:"provider_id"`
+			Generation int64               `json:"generation"`
+			Model      string              `json:"model"`
+			Messages   []providers.Message `json:"messages"`
+			TaskReader bool                `json:"task_reader"`
 		}
 		if !input(w, r, &body) {
 			return
 		}
+		var tools []providers.ToolDefinition
+		if body.TaskReader {
+			tools = []providers.ToolDefinition{{Type: "function", Function: &providers.ToolFunctionSchema{
+				Name: "read_current_task", Description: "Read the authorized task brief and state.",
+				Parameters: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			}}}
+		}
 		response, err := providerresolve.RunFadaPersonalChat(r.Context(), h.personal, authorize, body.ProviderID, body.Generation,
-			body.Model, []providers.Message{{Role: "user", Content: body.Prompt}})
+			body.Model, body.Messages, tools)
 		if err != nil {
 			send(w, nil, err)
 			return
 		}
 		send(w, struct {
-			Content string           `json:"content"`
-			Usage   *providers.Usage `json:"usage,omitempty"`
-		}{response.Content, response.Usage}, nil)
+			Content   string               `json:"content"`
+			Usage     *providers.Usage     `json:"usage,omitempty"`
+			ToolCalls []providers.ToolCall `json:"tool_calls,omitempty"`
+		}{response.Content, response.Usage, response.ToolCalls}, nil)
 	})
 }

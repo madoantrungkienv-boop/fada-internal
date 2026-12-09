@@ -2,6 +2,8 @@ import re
 
 from access_policy import is_manager,is_owner
 import task_pipeline as pipeline
+import company_chat
+from company_workspace import configured_tenant_id
 from fada_views import date_label, display_names, due_state
 from facebook_publish import media_kind
 from integrations import load_settings, settings_path
@@ -33,7 +35,10 @@ def data(c,person,route,query,root):
     owner=is_owner(person)
     if route=='session':
         return dict(email=email,lead=lead,owner=owner,role=person['role'],displayName=display_names(c).get(email,email),
-                    gatewayUser=identity(email),gatewayTenant=TENANT)
+                    gatewayUser=identity(email),gatewayTenant=configured_tenant_id() or TENANT,
+                    companyWorkspace=configured_tenant_id() is not None)
+    if route=='chat' or re.fullmatch(r'chat/[a-f0-9]{32}',route):
+        return company_chat.load(c,person,route.partition('/')[2])
     if route=='board':
         names=display_names(c)
         projects=[dict(row) for row in c.execute('SELECT * FROM projects ORDER BY name') if manages(c,person,row['id'])]
@@ -132,10 +137,11 @@ def data(c,person,route,query,root):
     if route=='channel':
         return pipeline.personal_channel(c,root,email) or {}
     if route=='connection':
-        row=c.execute('SELECT model,notes,provider FROM ai_connections WHERE email=?',(email,)).fetchone()
+        row=c.execute('SELECT model,notes,provider,display_name FROM ai_connections WHERE email=?',(email,)).fetchone()
         status=dict(row) if row else {}
         status['cleanupPending']=bool(c.execute(
-            'SELECT 1 FROM personal_ai_resources WHERE email=? AND retired=1 LIMIT 1',(email,)).fetchone())
+            '''SELECT 1 FROM personal_ai_resources WHERE email=? AND retired=1
+               UNION ALL SELECT 1 FROM company_provider_revocations WHERE email=? LIMIT 1''',(email,email)).fetchone())
         return status
     if route in ('agents','skills') or re.fullmatch(r'(agents|skills)/[a-f0-9]{32}',route):
         category,_,item_id=route.partition('/')

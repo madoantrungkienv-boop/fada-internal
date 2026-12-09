@@ -3,7 +3,14 @@ set -Eeuo pipefail
 umask 077
 candidate=$(realpath "$1")
 revision="$2"
+company_binary=${3:-}
 [[ "$candidate" == /opt/fada/release-daily.* && "$revision" =~ ^[a-f0-9]{40}$ ]]
+if [[ -n "$company_binary" ]]; then
+    company_binary=$(realpath "$company_binary")
+    [[ "$company_binary" == "$candidate/goclaw-company" && -x "$company_binary" ]]
+    test -s "$candidate/000101_fada_personal_providers.up.sql"
+    test -s "$candidate/000101_fada_personal_providers.down.sql"
+fi
 cd /opt/fada
 exec 9>.daily-release.lock
 flock -n 9
@@ -17,10 +24,16 @@ printf '%s\n' "$revision" > "$backup/new-revision"
 curl -fsS --max-time 15 "$other" -o /dev/null
 sudo -n cat "$vhost" > "$backup/nginx.conf"
 cp -p .env ai-encryption.key bootstrap-roles.json "$backup/"
+for path in compose.override.yaml company-tenant-id; do
+    if [[ -f "$path" ]]; then cp -p "$path" "$backup/"; fi
+done
+original_database=$(sed -n 's/^FADA_COMPANY_DB=//p' .env)
+original_database=${original_database:-fada}
+[[ "$original_database" =~ ^fada(_company_[a-z0-9]+)?$ ]]
 for setting in *-sealed.bin; do
     if [[ -f "$setting" ]]; then cp -p "$setting" "$backup/"; fi
 done
-sudo -n docker compose exec -T postgres pg_dump -U fada -d fada -Fc > "$backup/goclaw.dump"
+sudo -n docker compose exec -T postgres pg_dump -U fada -d "$original_database" -Fc > "$backup/goclaw.dump"
 sudo -n docker compose exec -T postgres pg_restore --list < "$backup/goclaw.dump" > "$backup/postgres-contents"
 sudo -n docker compose exec -T goclaw tar -C /app -cf - data workspace > "$backup/goclaw-volumes.tar"
 tar -tf "$backup/goclaw-volumes.tar" >/dev/null
@@ -57,6 +70,7 @@ install_vhost() {
 portal_stopped=0
 published=0
 token_rotated=0
+company_prepared=0
 rollback() {
     local result=$?
     trap - ERR
@@ -78,9 +92,26 @@ PY
             if [[ -f "$backup/runtime/$file" ]]; then cp -p "$backup/runtime/$file" "$file"; fi
         done
         if [[ "$token_rotated" == 1 ]]; then
-            # If recreation failed, restore the original process settings as a unit.
-            install -m 600 "$backup/.env" .env
-            sudo -n docker compose up -d --no-deps --force-recreate goclaw
+            # After the public cutover, retain any new rows behind the protected
+            # Gateway. The previous binary must never see new personal providers.
+            if [[ "$company_prepared" == 0 || "$published" == 0 ]]; then
+                install -m 600 "$backup/.env" .env
+                if [[ "$company_prepared" == 1 ]]; then
+                    if [[ -f "$backup/compose.override.yaml" ]]; then
+                        cp -p "$backup/compose.override.yaml" compose.override.yaml
+                    else
+                        rm -f compose.override.yaml
+                    fi
+                fi
+                sudo -n docker compose up -d --no-deps --force-recreate goclaw
+            fi
+        fi
+        if [[ "$company_prepared" == 1 ]]; then
+            if [[ -f "$backup/company-tenant-id" ]]; then
+                cp -p "$backup/company-tenant-id" company-tenant-id
+            else
+                rm -f company-tenant-id
+            fi
         fi
         sudo -n systemctl start fada-portal
     fi
@@ -103,6 +134,16 @@ with closing(sqlite3.connect('file:portal.sqlite3?mode=ro',uri=True)) as source,
     source.backup(snapshot)
     assert snapshot.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
 PY
+if [[ -n "$company_binary" ]]; then
+    sudo -n docker compose stop goclaw
+    token_rotated=1
+    new_database="fada_company_$(basename "$backup" | sed 's/^.*\.//' | tr '[:upper:]' '[:lower:]')"
+    [[ "$new_database" =~ ^fada_company_[a-z0-9]+$ ]]
+    sudo -n docker compose exec -T postgres pg_dump -U fada -d "$original_database" -Fc > "$backup/goclaw.dump"
+    sudo -n docker compose exec -T postgres createdb -U fada "$new_database"
+    sudo -n docker compose exec -T postgres pg_restore --exit-on-error --no-owner -U fada -d "$new_database" < "$backup/goclaw.dump"
+    printf '%s\n' "$original_database" "$new_database" > "$backup/goclaw-databases"
+fi
 ( cd "$backup" && sha256sum portal.sqlite3 goclaw.dump goclaw-volumes.tar > SHA256SUMS )
 for file in "${files[@]}"; do
     install -m 640 "$candidate/$file" "$file.next"
@@ -122,8 +163,48 @@ os.chmod(temp,0o600)
 temp.replace(p)
 PY
 token_rotated=1
+if [[ -n "$company_binary" ]]; then
+    company_prepared=1
+    python3 -B - "$company_binary" "$new_database" <<'PY'
+from pathlib import Path
+import sys
+p=Path('.env')
+lines=[line for line in p.read_text().splitlines()
+       if not line.startswith(('FADA_COMPANY_BIN=','FADA_COMPANY_DB=','FADA_COMPANY_DIR='))]
+lines.extend(('FADA_COMPANY_BIN='+sys.argv[1],'FADA_COMPANY_DB='+sys.argv[2],
+              'FADA_COMPANY_DIR='+str(Path(sys.argv[1]).parent)))
+tmp=p.with_suffix('.next')
+tmp.write_text('\n'.join(lines)+'\n')
+tmp.chmod(0o600)
+tmp.replace(p)
+PY
+    cat > compose.override.yaml <<'YAML'
+services:
+  goclaw:
+    environment:
+      GOCLAW_FADA_PERSONAL_ENABLED: "1"
+      GOCLAW_POSTGRES_DSN: postgres://fada:${FADA_DB_PASSWORD:?}@postgres:5432/${FADA_COMPANY_DB:?}?sslmode=disable
+    volumes:
+      - type: bind
+        source: ${FADA_COMPANY_BIN:?}
+        target: /app/goclaw
+        read_only: true
+      - type: bind
+        source: ${FADA_COMPANY_DIR:?}/000101_fada_personal_providers.up.sql
+        target: /app/migrations/000101_fada_personal_providers.up.sql
+        read_only: true
+      - type: bind
+        source: ${FADA_COMPANY_DIR:?}/000101_fada_personal_providers.down.sql
+        target: /app/migrations/000101_fada_personal_providers.down.sql
+        read_only: true
+YAML
+fi
 sudo -n docker compose up -d --no-deps --force-recreate goclaw
 curl -fsS --max-time 5 --retry 10 --retry-all-errors http://127.0.0.1:14621/health >/dev/null
+if [[ "$company_prepared" == 1 ]]; then
+    test "$(sudo -n docker compose exec -T postgres psql -U fada -d "$new_database" -Atc 'SELECT version,dirty FROM schema_migrations')" = '101|f'
+    PYTHONPATH=/opt/fada python3 -B "$candidate/deployment/provision_company.py" --write-config
+fi
 sudo -n systemctl start fada-portal
 curl -fsS --max-time 5 --retry 8 --retry-all-errors http://127.0.0.1:14620/health | grep -qx ok
 install_vhost "$backup/next-nginx.conf"

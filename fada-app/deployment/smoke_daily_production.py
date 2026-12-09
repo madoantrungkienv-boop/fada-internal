@@ -7,6 +7,7 @@ import secrets
 from urllib.parse import urlencode, urlsplit
 
 import portal
+from company_workspace import configured_tenant_id
 
 
 base = 'https://fada.mkstudio.io.vn'
@@ -51,6 +52,11 @@ try:
     board = json.loads(request('/v1/fada/board',cookie=cookie)[0])
     assert session['email']==address and session['role']=='member'
     assert not board['tasks'] and not board['projects']
+    tenant=configured_tenant_id()
+    if tenant:
+        assert session['companyWorkspace'] and session['gatewayTenant']==tenant
+        chat=json.loads(request('/v1/fada/chat',cookie=cookie)[0])
+        assert not chat['threads'] and not chat['connected']
     request('/goclaw/access',cookie=cookie,status=410)
     request('/v1/fada/team',cookie=cookie,status=403)
 finally:

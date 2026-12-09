@@ -27,7 +27,7 @@ type FadaPersonalProviderRef struct {
 
 const fadaProviderMember = `
 	EXISTS (SELECT 1 FROM tenants t JOIN tenant_users u ON u.tenant_id = t.id
-	        WHERE t.id = $1 AND t.slug = 'fada' AND t.status = 'active' AND u.user_id = $2)
+	        WHERE t.id = $1 AND t.slug = 'fada' AND t.status = 'active' AND u.user_id = $2::text)
 `
 
 func fadaProviderActor(ctx context.Context) (uuid.UUID, string, error) {
@@ -69,7 +69,7 @@ func (s *PGProviderStore) SetFadaPersonalProvider(ctx context.Context, display, 
 		INSERT INTO llm_providers
 			(tenant_id, owner_user_id, name, display_name, provider_type, api_base, api_key,
 			 fada_generation, enabled, settings)
-		SELECT $1, $2, 'fada-personal-' || substr($2, 6), $3, 'openai_compat', $4, $5,
+		SELECT $1::uuid, $2::text, 'fada-personal-' || substr($2::text, 6), $3, 'openai_compat', $4, $5,
 		       $6, true, jsonb_build_object('fada_kind', $7::text)
 		WHERE `+fadaProviderMember+`
 		ON CONFLICT (tenant_id, owner_user_id) WHERE owner_user_id IS NOT NULL
@@ -111,7 +111,7 @@ func (s *PGProviderStore) RevokeFadaPersonalProvider(ctx context.Context, genera
 	}
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO llm_providers (tenant_id, owner_user_id, name, provider_type, fada_generation, enabled)
-		SELECT $1, $2, 'fada-personal-' || substr($2, 6), 'openai_compat', $3, false
+		SELECT $1::uuid, $2::text, 'fada-personal-' || substr($2::text, 6), 'openai_compat', $3, false
 		WHERE `+fadaProviderMember+`
 		ON CONFLICT (tenant_id, owner_user_id) WHERE owner_user_id IS NOT NULL
 		DO UPDATE SET enabled = false, api_key = NULL, fada_generation = EXCLUDED.fada_generation,
@@ -122,7 +122,12 @@ func (s *PGProviderStore) RevokeFadaPersonalProvider(ctx context.Context, genera
 		return ErrFadaProviderUnavailable
 	}
 	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
-		return ErrFadaProviderUnavailable
+		var current int64
+		if lookup := s.db.QueryRowContext(ctx, `
+			SELECT fada_generation FROM llm_providers
+			WHERE tenant_id = $1 AND owner_user_id = $2 AND `+fadaProviderMember, tenant, user).Scan(&current); lookup != nil || current <= generation {
+			return ErrFadaProviderUnavailable
+		}
 	}
 	return nil
 }

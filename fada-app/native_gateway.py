@@ -15,8 +15,9 @@ def access(root):
 
 
 class Gateway:
-    def __init__(self, port, token, user):
+    def __init__(self, port, token, user, tenant=None):
         self.port, self.token, self.user = port, token, user
+        self.tenant=tenant
         self.sequence = 0
 
     @contextmanager
@@ -33,7 +34,10 @@ class Gateway:
                     raise GatewayError('Handshake failed')
                 while reader.readline(4096) not in (b'\r\n', b''):
                     pass
-                self.call('connect', {'token':self.token, 'user_id':self.user, 'protocol':3})
+                params={'token':self.token, 'user_id':self.user, 'protocol':3}
+                if self.tenant:
+                    params['tenant_id']=self.tenant
+                self.call('connect',params)
                 yield self
 
     def write_frame(self, opcode, payload):
@@ -78,19 +82,21 @@ class Gateway:
         raise GatewayError('No matching response')
 
 
-def master(root, port=14621):
-    return Gateway(port, access(root), 'system').session()
+def master(root, port=14621, tenant=None):
+    return Gateway(port, access(root), 'system',tenant).session()
 
 
 class GatewayError(RuntimeError):
     pass
 
 
-def http(port, token, path, body=None, content_type='application/json'):
+def http(port, token, path, body=None, content_type='application/json', *, tenant=None):
     if body is not None and not isinstance(body, bytes):
         body = json.dumps(body).encode()
-    request = urllib.request.Request(f'http://127.0.0.1:{port}'+path, data=body,
-                headers={'Authorization':'Bearer '+token,'X-GoClaw-User-Id':'system','Content-Type':content_type})
+    headers={'Authorization':'Bearer '+token,'X-GoClaw-User-Id':'system','Content-Type':content_type}
+    if tenant:
+        headers['X-GoClaw-Tenant-Id']=tenant
+    request = urllib.request.Request(f'http://127.0.0.1:{port}'+path,data=body,headers=headers)
     with urllib.request.urlopen(request,timeout=15) as result:
         return json.load(result)
 

@@ -47,6 +47,19 @@ def migrate(db):
         CREATE TABLE IF NOT EXISTS personal_ai_credential_epochs (
           email TEXT PRIMARY KEY, epoch INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS company_provider_revocations (
+          tenant_id TEXT NOT NULL, email TEXT NOT NULL, generation INTEGER NOT NULL,
+          PRIMARY KEY(tenant_id,email)
+        );
+        CREATE TABLE IF NOT EXISTS company_chats (
+          tenant_id TEXT NOT NULL, owner TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
+          agent_id TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL,
+          PRIMARY KEY(tenant_id,owner,id)
+        );
+        CREATE TABLE IF NOT EXISTS company_chat_turns (
+          tenant_id TEXT NOT NULL, owner TEXT NOT NULL, chat_id TEXT NOT NULL, version INTEGER NOT NULL,
+          message TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY(tenant_id,owner,chat_id,version)
+        );
         CREATE TABLE IF NOT EXISTS personal_ai_usage (
           run_id TEXT PRIMARY KEY, email TEXT NOT NULL, tenant_id TEXT NOT NULL, provider TEXT NOT NULL,
           model TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER NOT NULL, tokens INTEGER
@@ -102,7 +115,8 @@ def migrate(db):
                  'assignment_version':'INTEGER NOT NULL DEFAULT 0',
                  'schedule_version':'INTEGER NOT NULL DEFAULT 0', 'native_task_id':'TEXT', 'native_task_code':'TEXT', 'requires_publish':'INTEGER NOT NULL DEFAULT 0'},
         'projects': {'native_team_id':'TEXT'},
-        'ai_connections': {'provider':"TEXT NOT NULL DEFAULT 'openai'"},
+        'ai_connections': {'provider':"TEXT NOT NULL DEFAULT 'openai'",
+                           'display_name':"TEXT NOT NULL DEFAULT 'Model cá nhân'"},
         'task_drafts': {'assignment_version':'INTEGER NOT NULL DEFAULT 0'},
         'ai_login_states': {'task_id':'TEXT'},
         'native_reminder_events': {'reference':'TEXT', 'job_id':'TEXT', 'channel':'TEXT',

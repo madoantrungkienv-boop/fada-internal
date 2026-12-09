@@ -144,3 +144,22 @@
  // SetRuntimeLogsHandler sets the runtime log aggregate handler.
  func (s *Server) SetRuntimeLogsHandler(h *httpapi.RuntimeLogsHandler) {
  	s.handlers = append(s.handlers, h)
+--- a/internal/upgrade/version.go
++++ b/internal/upgrade/version.go
+@@ -2,4 +2,4 @@
+ 
+ // RequiredSchemaVersion is the schema migration version this binary requires.
+ // Bump this whenever adding a new SQL migration file.
+-const RequiredSchemaVersion uint = 99
++const RequiredSchemaVersion uint = 101
+--- a/internal/gateway/methods/api_keys.go
++++ b/internal/gateway/methods/api_keys.go
+@@ -136,7 +136,7 @@
+ 		Scopes:    params.Scopes,
+ 		OwnerID:   ownerID,
+ 		TenantID:  tenantID,
+-		CreatedBy: store.UserIDFromContext(ctx),
++		CreatedBy: client.UserID(),
+ 		CreatedAt: now,
+ 		UpdatedAt: now,
+ 	}
