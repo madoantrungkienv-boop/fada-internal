@@ -128,6 +128,8 @@ sudo -n systemctl start fada-portal
 curl -fsS --max-time 5 --retry 8 --retry-all-errors http://127.0.0.1:14620/health | grep -qx ok
 install_vhost "$backup/next-nginx.conf"
 published=1
+# A successful reload signals Nginx before the replacement workers serve traffic.
+curl -fsS --max-time 10 --retry 8 --retry-delay 2 --retry-all-errors "$base/health" | grep -qx ok
 PYTHONPATH=/opt/fada python3 -B "$candidate/deployment/smoke_daily_production.py"
 curl -fsS --max-time 15 "$other" -o /dev/null
 sudo -n systemctl start fada-telegram.timer
