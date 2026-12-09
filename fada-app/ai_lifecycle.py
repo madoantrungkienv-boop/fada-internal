@@ -5,7 +5,7 @@ import os
 from urllib.error import HTTPError
 from uuid import UUID
 
-from access_policy import ROLES
+from access_policy import ROLES, audit
 from native_gateway import GatewayError, identity
 from personal_tenants import PersonalTenant, active_actor, private_id
 from scoped_gateway import lease
@@ -29,6 +29,14 @@ def resource_lock(root,email):
 
 def connection(c,email):
     return c.execute('SELECT * FROM ai_connections WHERE email=?',(email,)).fetchone()
+
+
+def audit_connection(c,actor,email,event,before,after):
+    def provider(row):
+        if row and row['provider'] in ('openai','openrouter'):
+            return row['provider']
+        return 'connected' if row else ''
+    audit(c,actor,email,event,provider(before),provider(after))
 
 
 def check_connection(c,email,expected):
@@ -66,11 +74,14 @@ def bump(c,email):
                  ON CONFLICT(email) DO UPDATE SET epoch=epoch+1''',(email,))
 
 
-def disconnect(c,email):
+def disconnect(c,email,*,actor=None):
+    before=connection(c,email)
     bump(c,email)
     retire(c,email)
     c.execute('DELETE FROM ai_connections WHERE email=?',(email,))
     c.execute('DELETE FROM ai_login_states WHERE email=?',(email,))
+    if actor and before:
+        audit_connection(c,actor,email,'ai.disconnect',before,None)
 
 
 def cleanup(c,root,*,email=None):

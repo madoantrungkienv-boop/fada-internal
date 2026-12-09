@@ -842,7 +842,7 @@ class Portal(BaseHTTPRequestHandler):
                     if status!=204:
                         return self.send(status)
                     if action=='lock':
-                        ai_lifecycle.disconnect(c,email)
+                        ai_lifecycle.disconnect(c,email,actor=person['email'])
                     c.commit()
                     return self.redirect('/team')
                 if role not in (access.MEMBER,access.LEAD) or not 3 <= len(email) <= 254 or email.count('@') != 1 or any(ch.isspace() for ch in email):
@@ -1392,6 +1392,8 @@ class Portal(BaseHTTPRequestHandler):
                      ON CONFLICT(email) DO UPDATE SET credential=excluded.credential,
                      provider=excluded.provider,model=excluded.model""",
                   (email, vault.encrypt(key.encode()), ai_login.DEFAULT_MODEL))
+        ai_lifecycle.audit_connection(c,email,email,'ai.replace' if previous else 'ai.connect',
+                                      previous,ai_lifecycle.connection(c,email))
         c.commit()
         if row['task_id'] and pipeline.context(c,person,row['task_id'],'work'):
             return self.redirect('/work/tasks/'+row['task_id'])
@@ -1407,6 +1409,7 @@ class Portal(BaseHTTPRequestHandler):
         task_id=field('task')
         if task_id and not pipeline.context(c,person,task_id,'work'):
             return self.send(404)
+        previous=ai_lifecycle.connection(c,email)
         if action == 'openrouter':
             ai_lifecycle.bump(c,email)
             state = secrets.token_urlsafe(32)
@@ -1422,12 +1425,15 @@ class Portal(BaseHTTPRequestHandler):
             model, notes = field('model'), field('notes')
             if not re.fullmatch(r'[a-zA-Z0-9_.:-]+/[a-zA-Z0-9_.:-]+', model) or len(model)>128 or len(notes)>6000:
                 return self.send(400, page('Kiểm tra lại mô hình', '<a href="/ai">Quay lại</a>'))
+            if not previous or previous['provider']!='openrouter':
+                return self.send(409)
             c.execute("UPDATE ai_connections SET model=?,notes=? WHERE email=? AND provider='openrouter'",
                       (model, notes, email))
+            ai_lifecycle.audit_connection(c,email,email,'ai.settings',previous,previous)
             c.commit()
             return self.redirect('/ai')
         if action == 'disconnect':
-            ai_lifecycle.disconnect(c,email)
+            ai_lifecycle.disconnect(c,email,actor=email)
         elif action == 'save':
             key, model, notes = (field(name) for name in ('key','model','notes'))
             old = c.execute("SELECT credential FROM ai_connections WHERE email=? AND provider='openai'", (email,)).fetchone()
@@ -1439,6 +1445,8 @@ class Portal(BaseHTTPRequestHandler):
                 ai_lifecycle.retire(c,email)
                 c.execute('DELETE FROM ai_login_states WHERE email=?',(email,))
             c.execute('INSERT OR REPLACE INTO ai_connections(email,credential,model,notes) VALUES (?,?,?,?)', (email,credential,model,notes))
+            event='ai.replace' if key and previous else 'ai.connect' if key else 'ai.settings'
+            ai_lifecycle.audit_connection(c,email,email,event,previous,ai_lifecycle.connection(c,email))
         else:
             return self.send(400)
         c.commit()

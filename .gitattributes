@@ -1,1 +1,2 @@
 fada-app/**/*.sh text eol=lf
+gateway-overlay/company-registry.patch text eol=lf -whitespace
