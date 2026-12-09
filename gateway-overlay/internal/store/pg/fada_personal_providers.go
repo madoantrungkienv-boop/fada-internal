@@ -19,10 +19,10 @@ var ErrFadaProviderUnavailable = errors.New("personal provider is unavailable")
 // FadaPersonalProviderRef is safe to return to a caller. The API key and the
 // internal registry name are deliberately absent.
 type FadaPersonalProviderRef struct {
-	ID          uuid.UUID
-	DisplayName string
-	Kind        string
-	Generation  int64
+	ID          uuid.UUID `json:"id"`
+	DisplayName string    `json:"display_name"`
+	Kind        string    `json:"kind"`
+	Generation  int64     `json:"generation"`
 }
 
 const fadaProviderMember = `

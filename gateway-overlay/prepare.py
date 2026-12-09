@@ -15,6 +15,8 @@ FILES = (
     'internal/store/pg/fada_personal_providers.go',
     'internal/providerresolve/fada_personal.go',
     'internal/providerresolve/fada_personal_test.go',
+    'internal/http/fada_personal.go',
+    'internal/http/fada_personal_test.go',
 )
 
 

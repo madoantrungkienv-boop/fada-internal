@@ -108,3 +108,39 @@
  		append([]any{id}, tArgs...)...,
  	); err != nil {
  		return err
+--- a/cmd/gateway.go
++++ b/cmd/gateway.go
+@@ -50,6 +50,7 @@
+ 	"github.com/nextlevelbuilder/goclaw/internal/security"
+ 	"github.com/nextlevelbuilder/goclaw/internal/skills"
+ 	"github.com/nextlevelbuilder/goclaw/internal/store"
++	"github.com/nextlevelbuilder/goclaw/internal/store/pg"
+ 	"github.com/nextlevelbuilder/goclaw/internal/systemmessages"
+ 	"github.com/nextlevelbuilder/goclaw/internal/tools"
+ 	usagecaps "github.com/nextlevelbuilder/goclaw/internal/usage/caps"
+@@ -757,6 +758,11 @@
+ 	// Register all RPC methods
+ 	server.SetLogTee(logTee)
+ 	server.SetRuntimeLogsHandler(httpapi.NewRuntimeLogsHandler(logTee))
++	if os.Getenv("GOCLAW_FADA_PERSONAL_ENABLED") == "1" {
++		if owned, ok := pgStores.Providers.(*pg.PGProviderStore); ok {
++			server.SetFadaPersonalHandler(httpapi.NewFadaPersonalHandler(owned))
++		}
++	}
+ 	pairingMethods, heartbeatMethods, chatMethods, cfgPermsMethods := registerAllMethods(server, agentRouter, pgStores.Sessions, pgStores.Tracing, pgStores.RunTimeline, pgStores.Cron, pgStores.Pairing, cfg, cfgPath, workspace, dataDir, msgBus, execApprovalMgr, pgStores.Agents, pgStores.Skills, pgStores.ConfigSecrets, pgStores.Teams, pgStores.AgentLinks, contextFileInterceptor, logTee, pgStores.Heartbeats, pgStores.ConfigPermissions, pgStores.SystemConfigs, pgStores.Tenants, pgStores.SkillTenantCfgs, audioMgr, usageCapSvc, providerRegistry, teamWorkEmbedder)
+ 
+ 	// Phase 3: Agent hooks RPC methods (hooks.list/create/update/delete/toggle/test/history).
+--- a/internal/gateway/server.go
++++ b/internal/gateway/server.go
+@@ -843,6 +843,11 @@
+ 	s.handlers = append(s.handlers, h)
+ }
+ 
++// SetFadaPersonalHandler adds the owner-scoped personal-model endpoints.
++func (s *Server) SetFadaPersonalHandler(h *httpapi.FadaPersonalHandler) {
++	s.handlers = append(s.handlers, h)
++}
++
+ // SetRuntimeLogsHandler sets the runtime log aggregate handler.
+ func (s *Server) SetRuntimeLogsHandler(h *httpapi.RuntimeLogsHandler) {
+ 	s.handlers = append(s.handlers, h)

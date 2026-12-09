@@ -32,11 +32,11 @@ def client(port,scope,token):
 
 
 @contextmanager
-def lease(root,port,scope,*,admin=False):
+def lease(root,port,scope,*,admin=False,name='fada-private-runtime'):
     tenant_id=private_id(scope.tenant_id)
     permission='operator.admin' if admin else 'operator.write'
     with master(root,port) as gateway:
-        issued=gateway.call('api_keys.create',{'name':'fada-private-runtime',
+        issued=gateway.call('api_keys.create',{'name':name,
                             'scopes':[permission],'owner_id':scope.gateway_user,
                             'tenant_id':tenant_id,'expires_in':120})
     key_id=str(UUID(issued['id']))
