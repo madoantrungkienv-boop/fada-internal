@@ -175,8 +175,10 @@ export function FadaWorkBoard() {
             setContent(existing => existing.trim() ? existing + "\n\n" + draft : draft);
           }} />}
         {((!board.lead && ["in_progress", "changes_requested"].includes(task.status)) || (board.lead && task.status === "submitted")) &&
-          <label className="grid gap-1">{board.lead ? "Nhận xét" : "Kết quả công việc"}
-            <Textarea value={content} maxLength={16000} onChange={event => setContent(event.target.value)} />
+          <label className="grid gap-1">
+            <span id="fada-task-output-label">{board.lead ? "Nhận xét" : "Kết quả công việc"}</span>
+            <Textarea aria-labelledby="fada-task-output-label" value={content} maxLength={16000}
+              onChange={event => setContent(event.target.value)} />
           </label>}
         {!board.lead && ["in_progress", "changes_requested"].includes(task.status) &&
           <Button disabled={pending || !content.trim()} onClick={() => void transition("submit")}>Nộp bài</Button>}
