@@ -95,7 +95,7 @@ export function FadaProfilePage() {
       <Card><CardContent className="space-y-3 pt-4">
         <h2 className="font-semibold">AI cá nhân</h2>
         <p className="text-sm text-muted-foreground">{modelError ? "Chưa tải được trạng thái AI." : !model ? "Đang tải…" :
-          model.connected ? (model.kind === "openrouter" ? "OpenRouter" : "OpenAI") + " · " + (model.model || "Chưa chọn model") : "Chưa kết nối."}</p>
+          model.connected ? (model.provider_label || model.kind) + " · " + (model.model || "Chưa chọn model") : "Chưa kết nối."}</p>
         <Button variant="outline" asChild><Link to="/setup" state={{ fromFadaProfile: true }}>Đổi model hoặc kết nối AI</Link></Button>
       </CardContent></Card>
     </main>

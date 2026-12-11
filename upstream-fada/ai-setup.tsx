@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Combobox } from "@/components/ui/combobox";
@@ -22,11 +22,59 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const oauthStarted = useRef(false);
+
+  function adoptConnection(value: PersonalModelConnection) {
+    setConnection(value);
+    setModel("");
+    setAgent("");
+    setError("");
+    setStep(2);
+  }
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (oauthStarted.current || url.searchParams.get("openrouter") !== "1") return;
+    oauthStarted.current = true;
+    const code = url.searchParams.get("code");
+    const state = url.searchParams.get("state");
+    url.searchParams.delete("code");
+    url.searchParams.delete("state");
+    url.searchParams.delete("openrouter");
+    window.history.replaceState(window.history.state, "", url);
+    if (!code || !state) {
+      setError("Chưa cấp quyền OpenRouter. Bạn có thể kết nối lại.");
+      return;
+    }
+    setBusy(true);
+    http.post<PersonalModelConnection>(personalModelPath + "/openrouter/exchange", { code, state })
+      .then(adoptConnection)
+      .catch(() => setError("Không kết nối được OpenRouter. Hãy bắt đầu lại từ nút Kết nối tài khoản."))
+      .finally(() => setBusy(false));
+  }, [http]);
+
+  async function startOpenRouter() {
+    setBusy(true);
+    setError("");
+    try {
+      const flow = await http.post<{ state: string; challenge: string }>(personalModelPath + "/openrouter/start", {});
+      const callback = new URL("/setup?openrouter=1", window.location.origin);
+      const target = new URL("https://openrouter.ai/auth");
+      target.search = new URLSearchParams({
+        callback_url: callback.toString(), code_challenge: flow.challenge, code_challenge_method: "S256",
+        state: flow.state, key_label: "Fada",
+      }).toString();
+      window.location.assign(target);
+    } catch {
+      setError("Chưa thể mở OpenRouter. Kiểm tra phiên đăng nhập Fada rồi thử lại.");
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
     http.get<PersonalModelConnection>(personalModelPath).then(value => {
-      if (!active) return;
+      if (!active || oauthStarted.current) return;
       setConnection(value);
       setModel(value.model || "");
       setAgent(value.agent_id || "");
@@ -86,15 +134,14 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {step === 1 && <>
           <h2 className="text-lg font-semibold">Kết nối AI cá nhân</h2>
-          <p className="text-sm text-muted-foreground">Chọn nhà cung cấp và nhập API key của bạn. ChatGPT Subscription chưa khả dụng cho kết nối cá nhân trên Fada.</p>
-          <PersonalModelForm initialKind={connection?.kind} onSave={value => {
-            setConnection(value);
-            setModel("");
-            setAgent("");
-            setError("");
-            setStep(2);
-          }} />
-          {connection?.connected && <Button variant="outline" onClick={() => { setError(""); setStep(2); }}>Dùng kết nối đã lưu</Button>}
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void startOpenRouter()}>
+            Kết nối tài khoản OpenRouter
+          </Button>
+          <fieldset disabled={busy} className="space-y-3">
+            <legend className="mb-2 text-sm text-muted-foreground">Hoặc nhập API key cá nhân</legend>
+            <PersonalModelForm initialKind={connection?.kind} onSave={adoptConnection} />
+          </fieldset>
+          {connection?.connected && <Button variant="outline" disabled={busy} onClick={() => { setError(""); setStep(2); }}>Dùng kết nối đã lưu</Button>}
         </>}
         {step === 2 && <>
           <h2 className="text-lg font-semibold">Chọn model</h2>

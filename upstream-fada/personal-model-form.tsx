@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useHttp } from "@/hooks/use-ws";
 
-export type PersonalModelConnection = { connected: boolean; kind?: string; model?: string; agent_id?: string };
+export type PersonalModelConnection = { connected: boolean; kind?: string; provider_label?: string; model?: string; agent_id?: string };
 export const personalModelPath = "/v1/fada-work/model";
+type Provider = { kind: string; label: string };
 
 export function PersonalModelForm({ initialKind, onSave }: {
   initialKind?: string;
@@ -13,6 +14,16 @@ export function PersonalModelForm({ initialKind, onSave }: {
   const http = useHttp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [presets, setPresets] = useState<Provider[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    http.get<Provider[]>(personalModelPath + "/providers")
+      .then(items => { if (active) setPresets(items); })
+      .catch(() => { if (active) setLoadFailed(true); });
+    return () => { active = false; };
+  }, [http]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,16 +48,18 @@ export function PersonalModelForm({ initialKind, onSave }: {
   return (
     <form onSubmit={save} className="grid gap-3">
       <label className="grid gap-1 text-sm">Nhà cung cấp API
-        <select className="rounded-md border bg-background p-2" name="kind" defaultValue={initialKind || "openai"}>
-          <option value="openai">OpenAI</option>
-          <option value="openrouter">OpenRouter</option>
+        <select key={presets.length ? initialKind : "loading"} className="rounded-md border bg-background p-2" name="kind"
+          defaultValue={initialKind || "openai"} disabled={!presets.length}>
+          {presets.map(provider => <option key={provider.kind} value={provider.kind}>{provider.label}</option>)}
         </select>
       </label>
       <label className="grid gap-1 text-sm">API key
         <Input name="credential" type="password" autoComplete="off" required />
       </label>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" disabled={busy}>{busy ? "Đang lưu…" : "Lưu kết nối"}</Button>
+      {(error || loadFailed) && <p role="alert" className="text-sm text-destructive">
+        {error || "Chưa tải được danh sách nhà cung cấp. Hãy tải lại trang."}
+      </p>}
+      <Button type="submit" disabled={busy || !presets.length}>{busy ? "Đang lưu…" : "Lưu kết nối"}</Button>
     </form>
   );
 }

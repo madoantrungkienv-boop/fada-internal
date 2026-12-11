@@ -19,7 +19,17 @@ type fadaProviderPreferences interface {
 	SetFadaPersonalPreference(context.Context, uuid.UUID, int64, string, string) error
 }
 
-var fadaCatalogModel = regexp.MustCompile(`^[A-Za-z0-9_.:-]+(?:/[A-Za-z0-9_.:-]+)?$`)
+var fadaCatalogModel = regexp.MustCompile(`^[A-Za-z0-9_.:-]+(?:/[A-Za-z0-9_.:-]+)*$`)
+
+func (h fadaWorkHandler) personalProviderPresets(w http.ResponseWriter, _ *http.Request, _ fadaWorkUser) {
+	writeJSON(w, http.StatusOK, providers.FadaProviderPresets())
+}
+
+func fadaModelHTTPClient() *http.Client {
+	client := providers.NewDefaultHTTPClient()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
+}
 
 func (h fadaWorkHandler) currentFadaActor(ctx context.Context, r *http.Request, user fadaWorkUser) bool {
 	actor, ok := h.identity(r.WithContext(ctx))
@@ -39,15 +49,23 @@ func (h fadaWorkHandler) personalModelCatalog(w http.ResponseWriter, r *http.Req
 		fadaWorkError(w, http.StatusConflict, "connect_personal_model")
 		return
 	}
-	client := providers.NewDefaultHTTPClient()
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	catalogURL := base + "/models"
+	anthropic := ref.Kind == "anthropic_native"
+	if anthropic {
+		catalogURL += "?limit=100"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogURL, nil)
 	if err != nil {
 		fadaWorkError(w, http.StatusBadGateway, "model_catalog_unavailable")
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+credential)
-	resp, err := client.Do(req)
+	if anthropic {
+		req.Header.Set("x-api-key", credential)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	} else {
+		req.Header.Set("Authorization", "Bearer "+credential)
+	}
+	resp, err := fadaModelHTTPClient().Do(req)
 	if err != nil {
 		fadaWorkError(w, http.StatusBadGateway, "model_catalog_unavailable")
 		return

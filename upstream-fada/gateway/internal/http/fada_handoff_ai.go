@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nextlevelbuilder/goclaw/internal/permissions"
 	"github.com/nextlevelbuilder/goclaw/internal/providerresolve"
+	"github.com/nextlevelbuilder/goclaw/internal/providers"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 )
 
@@ -19,6 +20,9 @@ func (h fadaWorkHandler) registerAI(mux *http.ServeMux, base string) {
 	mux.HandleFunc("GET "+base+"/model", h.protect(h.modelStatus))
 	mux.HandleFunc("PUT "+base+"/model", h.protect(h.connectModel))
 	mux.HandleFunc("GET "+base+"/model/catalog", h.protect(h.personalModelCatalog))
+	mux.HandleFunc("GET "+base+"/model/providers", h.protect(h.personalProviderPresets))
+	mux.HandleFunc("POST "+base+"/model/openrouter/start", h.protect(h.startOpenRouter))
+	mux.HandleFunc("POST "+base+"/model/openrouter/exchange", h.protect(h.exchangeOpenRouter))
 	mux.HandleFunc("PATCH "+base+"/model", h.protect(h.choosePersonalModel))
 	mux.HandleFunc("DELETE "+base+"/model", h.protect(h.disconnectModel))
 	mux.HandleFunc("GET "+base+"/agents", h.protect(h.listAgents))
@@ -35,7 +39,14 @@ func (user fadaWorkUser) runtimeContext(ctx context.Context) context.Context {
 
 func (h fadaWorkHandler) modelStatus(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {
 	ref, err := h.personal.personal.ReadFadaPersonalProvider(user.runtimeContext(r.Context()))
-	writeJSON(w, http.StatusOK, map[string]any{"connected": err == nil, "kind": ref.Kind, "model": ref.Model, "agent_id": ref.AgentID})
+	label := ""
+	for _, preset := range providers.FadaProviderPresets() {
+		if preset.Kind == ref.Kind {
+			label = preset.Label
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connected": err == nil, "kind": ref.Kind, "provider_label": label, "model": ref.Model, "agent_id": ref.AgentID})
 }
 
 func (h fadaWorkHandler) connectModel(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nextlevelbuilder/goclaw/internal/crypto"
+	"github.com/nextlevelbuilder/goclaw/internal/providers"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 )
 
@@ -41,14 +42,12 @@ func fadaProviderActor(ctx context.Context) (uuid.UUID, string, error) {
 }
 
 func fadaProviderHost(kind string) (string, bool) {
-	switch kind {
-	case "openai":
-		return "https://api.openai.com/v1", true
-	case "openrouter":
-		return "https://openrouter.ai/api/v1", true
-	default:
-		return "", false
+	for _, preset := range providers.FadaProviderPresets() {
+		if preset.Kind == kind {
+			return preset.Base, true
+		}
 	}
+	return "", false
 }
 
 // SetFadaPersonalProvider stores an encrypted connection for the authenticated

@@ -75,7 +75,7 @@ export function TaskAI({ id, revision, onDraft }: {
       <h3 className="font-semibold">Làm việc với AI</h3>
       {message && <p role="status" className="text-sm">{message}</p>}
       {connection && <div className="flex flex-wrap items-center gap-2">
-        {connection.connected && <span className="text-sm">Đã lưu kết nối {connection.kind}</span>}
+        {connection.connected && <span className="text-sm">Đã lưu kết nối {connection.provider_label || connection.kind}</span>}
         <Button variant="outline" disabled={busy} onClick={() => setConfiguring(!configuring)}>
           {connection.connected ? "Đổi kết nối model" : "Kết nối model"}
         </Button>

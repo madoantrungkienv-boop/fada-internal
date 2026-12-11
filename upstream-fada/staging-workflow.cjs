@@ -76,6 +76,20 @@ async function stagingPairing(owner, tenant, account, other, lead) {
   try {
     await pairedRequest(root, 403, 'GET', undefined, paired.sender_id);
     assert.equal((await pairedRequest(root, 200)).lead, false);
+    if (process.env.FADA_MULTI_PROVIDER === '1') {
+      const catalog = await pairedRequest(root + '/model/providers', 200);
+      assert.ok(catalog.length >= 10);
+      assert.ok(catalog.every(provider => Object.keys(provider).sort().join(',') === 'kind,label'));
+      const start = root + '/model/openrouter/start';
+      const exchange = root + '/model/openrouter/exchange';
+      await request(start, other.key, 403, 'POST', {});
+      const flow = await pairedRequest(start, 200, 'POST', {});
+      assert.match(flow.challenge, /^[A-Za-z0-9_-]{43}$/);
+      await pairedRequest(exchange, 400, 'POST', { code: 'stage-code', state: 'wrong-state' });
+      await pairedRequest(exchange, 200, 'POST', { code: 'stage-code', state: flow.state });
+      await pairedRequest(exchange, 400, 'POST', { code: 'stage-code', state: flow.state });
+      assert.equal((await pairedRequest(root + '/model', 200)).kind, 'openrouter');
+    }
     const suffix = randomBytes(5).toString('hex');
     agent = await pairedRequest('/v1/agents', 201, 'POST', {
       agent_key: 'paired-fixture-' + suffix, display_name: 'Member native agent',
@@ -117,8 +131,24 @@ async function stagingPairing(owner, tenant, account, other, lead) {
         assert.equal(selected.agent_id, agent.id);
         assert.equal((await request(root + '/model', other.key, 200)).model, '');
         const input = { agent: agent.id, skill: skill.slug, revision: 2 };
-        const draft = await pairedRequest(path + '/run', 200, 'POST', input);
+        let draft = await pairedRequest(path + '/run', 200, 'POST', input);
         assert.equal(draft.content, 'FADA_STAGE_DRAFT');
+        if (process.env.FADA_MULTI_PROVIDER === '1') {
+          const oauth = await pairedRequest(root + '/model/openrouter/start', 200, 'POST', {});
+          await pairedRequest(root + '/model/openrouter/exchange', 200, 'POST', { code: 'stage-code', state: oauth.state });
+          for (const [kind, model] of [['openrouter', 'openai/stage-or'], ['gemini_native', 'gemini-stage'], ['anthropic_native', 'claude-stage']]) {
+            if (kind !== 'openrouter') {
+              await pairedRequest(root + '/model', 200, 'PUT', { kind, credential: 'fixture-' + kind });
+            }
+            assert.deepEqual(await pairedRequest(root + '/model/catalog', 200), [model]);
+            await pairedRequest(root + '/model', 200, 'PATCH', { model });
+            const status = await pairedRequest(root + '/model', 200);
+            assert.equal(status.model, model);
+            draft = await pairedRequest(path + '/run', 200, 'POST', input);
+            assert.equal(draft.content, 'FADA_STAGE_DRAFT');
+          }
+          console.log('PASS OpenRouter account linking, Gemini and Anthropic adapters, per-provider catalog and Agent + Skill task');
+        }
         await pairedRequest(root + '/model', 200, 'DELETE');
         await pairedRequest(path + '/run', 409, 'POST', input);
         await pairedRequest(path, 200, 'POST', { action: 'submit', revision: 2, content: draft.content });
@@ -147,6 +177,23 @@ async function stagingPairing(owner, tenant, account, other, lead) {
         await page.waitForURL('**/setup', { timeout: 20000 });
         await page.getByRole('heading', { name: 'Kết nối AI cá nhân' }).waitFor();
         if (process.env.FADA_MOCK_PROVIDER === '1') {
+          if (process.env.FADA_MULTI_PROVIDER === '1') {
+            await page.getByRole('option', { name: 'Google Gemini', exact: true }).waitFor({ state: 'attached' });
+            await page.getByRole('option', { name: 'Anthropic (Claude)', exact: true }).waitFor({ state: 'attached' });
+            await page.route('https://openrouter.ai/auth?*', async route => {
+              const authURL = new URL(route.request().url());
+              const callback = new URL(authURL.searchParams.get('callback_url'));
+              assert.equal(authURL.searchParams.get('code_challenge_method'), 'S256');
+              callback.searchParams.set('state', authURL.searchParams.get('state'));
+              callback.searchParams.set('code', 'stage-code');
+              await route.fulfill({ status: 302, headers: { location: callback.href } });
+            });
+            await page.getByRole('button', { name: 'Kết nối tài khoản OpenRouter', exact: true }).click();
+            await page.getByRole('heading', { name: 'Chọn model', exact: true }).waitFor();
+            assert.equal(new URL(page.url()).searchParams.has('code'), false);
+            await page.getByRole('button', { name: 'Quay lại', exact: true }).click();
+            await page.getByLabel('Nhà cung cấp API').selectOption('openai');
+          }
           await page.getByLabel('API key', { exact: true }).fill('fada-local-simulator-fixture');
           await page.getByRole('button', { name: 'Lưu kết nối', exact: true }).click();
           await page.getByRole('heading', { name: 'Chọn model', exact: true }).waitFor();
