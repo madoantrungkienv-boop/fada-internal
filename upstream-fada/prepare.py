@@ -180,6 +180,11 @@ def prepare(archive: Path, destination: Path) -> None:
             if target.exists():
                 raise ValueError(f"GoClaw source already contains {target}")
             copyfile(path, target)
+    replace(
+        gateway / "internal/upgrade/version.go",
+        "const RequiredSchemaVersion uint = 101",
+        "const RequiredSchemaVersion uint = 102",
+    )
     server = gateway / "internal/gateway/server.go"
     insert(
         server,
@@ -218,10 +223,13 @@ def prepare(archive: Path, destination: Path) -> None:
 """,
     )
     setup = web / "pages/setup/setup-page.tsx"
+    replace(setup, 'import { useNavigate } from "react-router";',
+            'import { useLocation, useNavigate } from "react-router";')
     insert(setup, 'import { SetupLayout }',
            'import { FadaAISetup } from "@/pages/fada-work/ai-setup";\n')
     insert(setup, '  const { currentTenantId, currentTenantSlug } = useTenants();',
-           '  const personalFada = useAuthStore(s => s.connected && s.tenantSlug === "fada" && s.role === "operator");\n')
+           '  const personalFada = useAuthStore(s => s.connected && s.tenantSlug === "fada" && s.role === "operator");\n'
+           '  const fromFadaProfile = useLocation().state?.fromFadaProfile === true;\n')
     replace(setup, 'if (currentStep === ("complete" as SetupStep)) {',
             'if (!personalFada && currentStep === ("complete" as SetupStep)) {')
     replace(setup, '[currentStep, loading, initialized, navigate]',
@@ -231,7 +239,7 @@ def prepare(archive: Path, destination: Path) -> None:
       <SetupLayout>
         <FadaAISetup onFinish={() => {
           markSetupSkipped({ userId, tenantId: currentTenantId, tenantSlug: currentTenantSlug });
-          navigate("/fada/work", { replace: true });
+          navigate(fromFadaProfile ? "/fada/profile" : "/fada/work", { replace: true });
         }} />
       </SetupLayout>
     );
@@ -241,9 +249,16 @@ def prepare(archive: Path, destination: Path) -> None:
     wire_resource_creation(gateway, web)
     module = web / "pages/fada-work"
     module.mkdir()
-    for component in ("work-board.tsx", "task-ai.tsx", "personal-model-form.tsx", "accounts-page.tsx", "ai-setup.tsx"):
+    for component in ("work-board.tsx", "task-ai.tsx", "personal-model-form.tsx", "accounts-page.tsx", "ai-setup.tsx",
+                      "profile-page.tsx", "password-login.tsx"):
         copyfile(Path(__file__).with_name(component), module / component)
     routes = web / "routes.tsx"
+    insert(routes, "const TeamsPage = lazyWithRetry(() =>",
+           'const FadaProfilePage = lazyWithRetry(() =>\n'
+           '  import("@/pages/fada-work/profile-page").then((m) => ({ default: m.FadaProfilePage })),\n'
+           ');\n')
+    insert(routes, '          <Route path={ROUTES.TEAMS} element={<TeamsPage key="list" />} />',
+           '          <Route path="/fada/profile" element={<FadaProfilePage />} />\n')
     insert(
         routes,
         "const TeamsPage = lazyWithRetry(() =>",
@@ -273,6 +288,42 @@ def prepare(archive: Path, destination: Path) -> None:
         "          <SidebarItem to={ROUTES.TEAMS}",
         '          <SidebarItem to="/fada/work" icon={ClipboardList} label="Công việc Fada" collapsed={collapsed} />\n',
     )
+    topbar = web / "components/layout/topbar.tsx"
+    insert(topbar, "  const userId = useAuthStore((s) => s.userId);",
+           '  const fadaAccount = useAuthStore((s) => s.tenantSlug === "fada" && !!s.senderID && !s.token);\n')
+    insert(topbar, "          {/* API Keys shortcut */}", """          {fadaAccount && (
+            <button
+              onClick={() => { setOpen(false); navigate("/fada/profile"); }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+            >
+              <User className="h-3.5 w-3.5 shrink-0" />
+              <span>Tài khoản của tôi</span>
+            </button>
+          )}
+
+""")
+    login = web / "pages/login/login-page.tsx"
+    insert(login, 'import { LoginLayout }', 'import { FadaPasswordLogin } from "@/pages/fada-work/password-login";\n')
+    replace(login, '      ) : (\n        <PairingForm', '      ) : mode === "password" ? (\n'
+            '        <FadaPasswordLogin onSignedIn={handlePairingApproved} />\n'
+            '      ) : (\n        <PairingForm')
+    tabs = web / "pages/login/login-tabs.tsx"
+    replace(tabs, 'type LoginMode = "token" | "pairing";', 'type LoginMode = "token" | "pairing" | "password";')
+    insert(tabs, "    </div>", """      <button
+        type="button"
+        onClick={() => onModeChange("password")}
+        className={`flex-1 rounded-sm px-3 py-1.5 text-sm font-medium transition-colors ${
+          mode === "password"
+            ? "bg-background text-foreground shadow-sm"
+            : "text-muted-foreground hover:text-foreground"
+        }`}
+      >
+        Mật khẩu
+      </button>
+""")
+    auth = web / "stores/use-auth-store.ts"
+    replace(auth, "set({ token, userId });", 'set({ token, userId, senderID: "" });')
+    replace(auth, "set({ senderID, userId });", 'set({ senderID, userId, token: "" });')
 
 
 if __name__ == "__main__":

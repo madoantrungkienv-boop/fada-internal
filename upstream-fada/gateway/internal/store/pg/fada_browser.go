@@ -17,7 +17,7 @@ const fadaAccountField = "fada_user_id"
 
 var errFadaBrowser = errors.New("Fada browser pairing unavailable")
 
-func fadaBrowserDevice(token string) (string, error) {
+func FadaBrowserDeviceID(token string) (string, error) {
 	raw, err := hex.DecodeString(token)
 	if err != nil || len(raw) != 32 {
 		return "", errFadaBrowser
@@ -42,7 +42,7 @@ func (s *PGPairingStore) StartFadaBrowserPairing(ctx context.Context, user strin
 		return "", "", errFadaBrowser
 	}
 	token := hex.EncodeToString(random[:])
-	device, err := fadaBrowserDevice(token)
+	device, err := FadaBrowserDeviceID(token)
 	if err != nil {
 		return "", "", err
 	}
@@ -53,7 +53,7 @@ func (s *PGPairingStore) StartFadaBrowserPairing(ctx context.Context, user strin
 
 func (s *PGPairingStore) ResolveFadaBrowserPairing(ctx context.Context, token string) (store.FadaBrowserIdentity, error) {
 	var session store.FadaBrowserIdentity
-	device, err := fadaBrowserDevice(token)
+	device, err := FadaBrowserDeviceID(token)
 	if err != nil {
 		return session, err
 	}
@@ -74,7 +74,7 @@ func (s *PGPairingStore) FadaBrowserPairingStatus(ctx context.Context, token str
 	if _, err := s.ResolveFadaBrowserPairing(ctx, token); err == nil {
 		return "approved"
 	}
-	device, err := fadaBrowserDevice(token)
+	device, err := FadaBrowserDeviceID(token)
 	if err != nil {
 		return "expired"
 	}

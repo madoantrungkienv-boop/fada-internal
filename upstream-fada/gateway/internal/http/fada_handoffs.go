@@ -60,6 +60,7 @@ func RegisterFadaWork(mux *http.ServeMux, db *sql.DB, tenants store.TenantStore,
 	mux.HandleFunc("POST "+base+"/{id}", h.protect(h.transition))
 	h.registerAI(mux, base)
 	h.registerAccounts(mux, base)
+	h.registerProfile(mux, base)
 }
 
 func fadaWorkError(w http.ResponseWriter, status int, code string) {

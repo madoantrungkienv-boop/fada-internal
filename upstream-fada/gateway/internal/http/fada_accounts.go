@@ -37,13 +37,18 @@ func (h fadaWorkHandler) registerAccounts(mux *http.ServeMux, base string) {
 			next(w, r, user)
 		})
 	}
-	mux.HandleFunc("GET "+base+"/accounts", owner(h.accounts))
+	mux.HandleFunc("GET "+base+"/accounts", h.protect(h.accounts))
+	mux.HandleFunc("DELETE "+base+"/accounts/{user}", h.protect(h.deleteAccount))
 	mux.HandleFunc("POST "+base+"/accounts", owner(h.createAccount))
 	mux.HandleFunc("PATCH "+base+"/accounts/{user}", owner(h.changeAccountRole))
 	mux.HandleFunc("POST "+base+"/accounts/pairing", owner(h.approveAccountPairing))
 }
 
 func (h fadaWorkHandler) accounts(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {
+	if !user.lead {
+		fadaWorkError(w, http.StatusForbidden, "account_lead_required")
+		return
+	}
 	list, err := h.tenants.ListUsers(r.Context(), user.tenant)
 	if err != nil {
 		fadaWorkError(w, http.StatusInternalServerError, "accounts_unavailable")
@@ -60,7 +65,7 @@ func (h fadaWorkHandler) accounts(w http.ResponseWriter, r *http.Request, user f
 		accountIDs[account.UserID] = true
 	}
 	pending := []string{}
-	if pkgPairingStore != nil {
+	if user.manageAccounts && pkgPairingStore != nil {
 		ctx := store.WithRole(user.runtimeContext(r.Context()), store.RoleOwner)
 		for _, req := range pkgPairingStore.ListPending(ctx) {
 			if accountIDs[req.AccountID] && req.Channel == "browser" && req.AccountID == req.Metadata["fada_user_id"] {
@@ -68,7 +73,52 @@ func (h fadaWorkHandler) accounts(w http.ResponseWriter, r *http.Request, user f
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts, "pending": pending})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts, "pending": pending, "can_manage": user.manageAccounts})
+}
+
+func (h fadaWorkHandler) deleteAccount(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {
+	if !user.lead {
+		fadaWorkError(w, http.StatusForbidden, "account_lead_required")
+		return
+	}
+	target := r.PathValue("user")
+	if target == user.id || !fadaAccountID.MatchString(target) {
+		fadaWorkError(w, http.StatusBadRequest, "account_not_removable")
+		return
+	}
+	ctx := r.Context()
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		fadaWorkError(w, http.StatusServiceUnavailable, "account_not_removed")
+		return
+	}
+	defer tx.Rollback()
+	var removed string
+	err = tx.QueryRowContext(ctx, `DELETE FROM tenant_users WHERE tenant_id=$1 AND user_id=$2
+        AND role IN ('member','operator','viewer') RETURNING user_id`, user.tenant, target).Scan(&removed)
+	if errors.Is(err, sql.ErrNoRows) {
+		fadaWorkError(w, http.StatusNotFound, "account_not_removable")
+		return
+	}
+	if err == nil {
+		for _, query := range []string{
+			`DELETE FROM paired_devices WHERE tenant_id=$1 AND channel='browser' AND metadata->>'fada_user_id'=$2`,
+			`DELETE FROM pairing_requests WHERE tenant_id=$1 AND channel='browser' AND metadata->>'fada_user_id'=$2`,
+			`UPDATE api_keys SET revoked=true, updated_at=now() WHERE tenant_id=$1 AND owner_id=$2 AND NOT revoked`,
+		} {
+			_, err = tx.ExecContext(ctx, query, user.tenant, removed)
+			if err != nil {
+				break
+			}
+		}
+	}
+	if err != nil || tx.Commit() != nil {
+		fadaWorkError(w, http.StatusInternalServerError, "account_not_removed")
+		return
+	}
+	pkgAPIKeyCache.invalidateAll()
+	slog.Info("fada.account.removed", "actor", user.id, "account", removed)
+	writeJSON(w, http.StatusOK, map[string]bool{"removed": true})
 }
 
 func fadaAssignableRole(role string) bool {

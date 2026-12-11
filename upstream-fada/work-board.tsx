@@ -124,7 +124,7 @@ export function FadaWorkBoard() {
     <main className="space-y-4 p-4 sm:p-6">
       <PageHeader title={board && !board.lead ? "Việc của tôi" : "Công việc Fada"} actions={<div className="flex flex-wrap gap-2">
         <Button asChild variant="outline"><Link to="/setup">Thiết lập AI</Link></Button>
-        {board?.manage_accounts && <Button asChild variant="outline"><Link to="/fada/accounts">Thành viên</Link></Button>}
+        {board?.lead && <Button asChild variant="outline"><Link to="/fada/accounts">Thành viên</Link></Button>}
       </div>} />
       {notice && <p role="alert" className="text-sm text-destructive">{notice}</p>}
       {!board && !notice && <p role="status">Đang tải công việc…</p>}

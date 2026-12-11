@@ -8,7 +8,7 @@ import { useHttp } from "@/hooks/use-ws";
 
 const base = "/v1/fada-work/accounts";
 type Account = { user_id: string; display_name: string; role: string };
-type Accounts = { accounts: Account[]; pending: string[] };
+type Accounts = { accounts: Account[]; pending: string[]; can_manage: boolean };
 const roleName: Record<string, string> = { owner: "Chủ Fada", admin: "Admin", member: "Thành viên", operator: "Thành viên", viewer: "Chỉ xem" };
 
 export function FadaAccountsPage() {
@@ -20,7 +20,7 @@ export function FadaAccountsPage() {
 
   const load = useCallback(() => http.get<Accounts>(base).then(setData), [http]);
   useEffect(() => {
-    void load().catch(() => setError("Chỉ Chủ Fada có quyền quản lý tài khoản."));
+    void load().catch(() => setError("Không tải được danh sách thành viên. Hãy kiểm tra quyền truy cập."));
   }, [load]);
 
   async function save(action: () => Promise<unknown>, message: string) {
@@ -64,6 +64,12 @@ export function FadaAccountsPage() {
     }, "Đã duyệt Ghép nối.");
   }
 
+  function remove(account: Account) {
+    const label = account.display_name || account.user_id;
+    if (!window.confirm(`Xóa tài khoản ${label}? Người này sẽ mất quyền truy cập. Công việc và lịch sử vẫn được lưu.`)) return;
+    void save(() => http.delete(base + "/" + account.user_id), "Đã xóa tài khoản thành viên.");
+  }
+
   return (
     <main className="space-y-4 p-4 sm:p-6">
       <PageHeader title="Thành viên Fada" actions={
@@ -72,7 +78,7 @@ export function FadaAccountsPage() {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
       {data && <>
-        <Card><CardContent className="pt-4">
+        {data.can_manage && <Card><CardContent className="pt-4">
           <form className="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end" onSubmit={event => void create(event)}>
             <label className="grid gap-1 text-sm">Tên hiển thị<Input name="name" required maxLength={100} /></label>
             <label className="grid gap-1 text-sm">Vai trò khi tạo
@@ -83,8 +89,7 @@ export function FadaAccountsPage() {
             </label>
             <Button disabled={busy} type="submit">Tạo tài khoản</Button>
           </form>
-          <p className="mt-3 text-sm text-muted-foreground">Admin phụ trách giao việc và duyệt bài. Chủ Fada quản lý tài khoản.</p>
-        </CardContent></Card>
+        </CardContent></Card>}
         <Button variant="outline" disabled={busy} onClick={() => void save(async () => {}, "Đã tải danh sách.")}>Tải lại danh sách</Button>
         <ul className="space-y-2">
           {data.accounts.map(account => (
@@ -93,7 +98,8 @@ export function FadaAccountsPage() {
                 <strong className="break-words">{account.display_name || roleName[account.role]}</strong>
                 <p className="break-all text-sm text-muted-foreground">{account.user_id}</p>
               </div>
-              {account.role === "owner" ? <span>Chủ Fada</span> : <form
+              <div className="flex flex-wrap items-end gap-2">
+              {account.role === "owner" || !data.can_manage ? <span>{roleName[account.role]}</span> : <form
                 className="flex flex-wrap items-end gap-2"
                 onSubmit={event => changeRole(event, account)}>
                 <label className="grid gap-1 text-sm">Vai trò
@@ -105,6 +111,10 @@ export function FadaAccountsPage() {
                 </label>
                 <Button disabled={busy} type="submit" variant="outline">Lưu vai trò</Button>
               </form>}
+              {["member", "operator", "viewer"].includes(account.role) && (
+                <Button disabled={busy} type="button" variant="destructive" onClick={() => remove(account)}>Xóa tài khoản</Button>
+              )}
+              </div>
               {account.role !== "owner" && data.pending.includes(account.user_id) && <form
                 className="flex flex-wrap items-end gap-2 sm:col-span-2"
                 onSubmit={event => approve(event, account)}>

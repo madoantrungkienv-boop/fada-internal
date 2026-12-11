@@ -194,9 +194,11 @@ async function stagingPairing(owner, tenant, account, other, lead) {
 
 async function accountsFlow(socket, tenant, lead, member, owner) {
   const accounts = '/v1/fada-work/accounts';
-  await request(accounts, lead.key, 403);
+  assert.equal((await request(accounts, lead.key, 200)).can_manage, false);
+  await request(accounts, member.key, 403);
   await request(accounts, member.key, 403, 'POST', { display_name: 'unavailable', role: 'admin' });
-  await request(accounts, owner.key, 403);
+  assert.equal((await request(accounts, owner.key, 200)).can_manage, false);
+  await request(accounts + '/' + owner.user, lead.key, 404, 'DELETE');
 
   const browser = new WebSocket('ws://127.0.0.1:14701/ws');
   await new Promise((resolve, reject) => {
@@ -208,15 +210,16 @@ async function accountsFlow(socket, tenant, lead, member, owner) {
   const { paired } = await rpc(socket, 'device.pair.approve', { code: pending.pairing_code });
   let created;
   let memberBrowser;
-  async function ownerRequest(path, code, method = 'GET', body) {
+  async function browserRequest(path, code, method = 'GET', body, proof = '') {
     const res = await fetch(base + path, {
-      method, headers: { 'X-GoClaw-Sender-Id': pending.sender_id, 'Content-Type': 'application/json' },
+      method, headers: { 'X-GoClaw-Sender-Id': proof, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await res.json();
     assert.equal(res.status, code, method + ' ' + path + ': ' + (data.error ?? ''));
     return data;
   }
+  const ownerRequest = (path, code, method, body) => browserRequest(path, code, method, body, pending.sender_id);
   try {
     assert.equal((await ownerRequest('/v1/fada-work', 200)).manage_accounts, true);
     await ownerRequest(accounts, 400, 'POST', { display_name: 'Forbidden owner', role: 'owner' });
@@ -241,7 +244,70 @@ async function accountsFlow(socket, tenant, lead, member, owner) {
     });
     assert.equal(login.user_id, created.user_id);
     assert.equal(login.role, 'operator');
-    console.log('PASS Fada Owner can create and promote/demote accounts and approve exact member pairing; Admin and Member cannot manage accounts');
+    const profile = '/v1/fada-work/profile';
+    const session = '/v1/fada-work/password/session';
+    const username = 'stage-' + created.user_id;
+    const password = 'Stage-' + randomUUID();
+    const newPassword = 'Stage-' + randomUUID();
+    const patch = { display_name: 'Stage updated profile', username, new_password: password };
+    await browserRequest(profile, 200, 'PATCH', patch, pair.sender_id);
+    const get = await browserRequest(profile, 200, 'GET', undefined, pair.sender_id);
+    assert.deepEqual(get, { display_name: patch.display_name, has_password: true, user_id: created.user_id, username });
+    await ownerRequest(profile, 409, 'PATCH', patch);
+    await request(profile, member.key, 403, 'PATCH', patch);
+    const signedIn = await browserRequest(session, 200, 'POST', { username: username.toUpperCase(), password });
+    const wsLogin = await rpc(memberBrowser, 'connect', { sender_id: signedIn.sender_id, user_id: created.user_id, protocolVersion: 3 });
+    assert.equal(wsLogin.user_id, created.user_id);
+    assert.equal((await browserRequest('/v1/fada-work', 200, 'GET', undefined, signedIn.sender_id)).lead, false);
+    await browserRequest(profile, 403, 'PATCH', { ...patch, new_password: newPassword }, pair.sender_id);
+    await browserRequest(profile, 200, 'PATCH', { ...patch, current_password: password, new_password: newPassword }, pair.sender_id);
+    await browserRequest(profile, 403, 'GET', undefined, signedIn.sender_id);
+    await browserRequest(session, 401, 'POST', { username, password });
+    const current = await browserRequest(session, 200, 'POST', { username, password: newPassword });
+    await rpc(memberBrowser, 'connect', { sender_id: current.sender_id, user_id: created.user_id, protocolVersion: 3 });
+    await rpc(memberBrowser, 'agents.list', {});
+    if (process.env.FADA_TEST_BROWSER) {
+      const { chromium } = require(process.env.FADA_PLAYWRIGHT || 'playwright');
+      const profileBrowser = await chromium.launch({ executablePath: process.env.FADA_TEST_BROWSER });
+      try {
+        const page = await profileBrowser.newPage({ locale: 'en-US' });
+        await page.goto(base + '/login');
+        await page.getByRole('button', { name: 'Mật khẩu', exact: true }).click();
+        await page.getByLabel('Tên đăng nhập').fill(username);
+        await page.getByLabel('Mật khẩu', { exact: true }).fill(newPassword);
+        await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+        await page.getByRole('heading', { name: 'Kết nối AI cá nhân' }).waitFor();
+        await page.getByRole('button', { name: 'Vào Công việc Fada', exact: true }).click();
+        await page.locator('button[title="' + created.user_id + '"]').click();
+        await page.getByRole('button', { name: 'Tài khoản của tôi' }).click();
+        await page.getByRole('heading', { name: 'Tài khoản của tôi' }).waitFor();
+        await page.getByLabel('Tên hiển thị').fill('Staging browser profile');
+        await page.getByRole('button', { name: 'Lưu tài khoản' }).click();
+        await page.getByText('Đã lưu thông tin tài khoản.').waitFor();
+        await page.getByRole('link', { name: 'Đổi model hoặc kết nối AI' }).click();
+        await page.getByRole('heading', { name: 'Kết nối AI cá nhân' }).waitFor();
+        await page.getByRole('button', { name: 'Vào Công việc Fada', exact: true }).click();
+        await page.waitForURL('**/fada/profile');
+      } finally {
+        await profileBrowser.close();
+      }
+    }
+    const item = await request('/v1/fada-work', lead.key, 201, 'POST', {
+      subject: 'Stage historical task', brief: 'Keep this task after member removal.', assignee: created.user_id,
+      due_at: new Date(Date.now() + 3600000).toISOString(),
+    });
+    await request(accounts + '/' + created.user_id, member.key, 403, 'DELETE');
+    await ownerRequest(accounts + '/' + created.user_id, 200, 'PATCH', { role: 'admin' });
+    await request(accounts + '/' + created.user_id, lead.key, 404, 'DELETE');
+    await ownerRequest(accounts + '/' + created.user_id, 200, 'PATCH', { role: 'member' });
+    await request(accounts + '/' + created.user_id, lead.key, 200, 'DELETE');
+    await browserRequest(profile, 403, 'GET', undefined, current.sender_id);
+    await browserRequest(profile, 403, 'GET', undefined, pair.sender_id);
+    await browserRequest(session, 401, 'POST', { username, password: newPassword });
+    await assert.rejects(() => rpc(memberBrowser, 'agents.list', {}));
+    await request('/v1/fada-work/' + item.id, lead.key, 200);
+    created = undefined;
+    console.log('PASS profile and password work via HTTP/WS; rotation revokes old password sessions; Lead removes only ordinary members and preserves existing tasks');
   } finally {
     memberBrowser?.close();
     browser.close();
