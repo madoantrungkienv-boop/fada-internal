@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,9 @@ const formatDate = (date: string) => new Date(date).toLocaleString("vi-VN");
 
 export function FadaWorkBoard() {
   const http = useHttp();
+  const [search] = useSearchParams();
+  const taskID = search.get("task");
+  const filter = search.get("filter");
   const [board, setBoard] = useState<Board>();
   const [detail, setDetail] = useState<{ item: Task; events: TaskEvent[] }>();
   const [notice, setNotice] = useState("");
@@ -66,6 +69,23 @@ export function FadaWorkBoard() {
       .catch(() => { if (active) setNotice("Chưa mở được bảng công việc. Kiểm tra quyền Fada rồi tải lại trang."); });
     return () => { active = false; };
   }, [http]);
+
+  useEffect(() => {
+    let active = true;
+    setDetail(undefined);
+    setContent("");
+    setNotice("");
+    if (!taskID) {
+      setPending(false);
+      return;
+    }
+    setPending(true);
+    void http.get<{ item: Task; events: TaskEvent[] }>(base + "/" + encodeURIComponent(taskID))
+      .then(value => { if (active) setDetail(value); })
+      .catch(() => { if (active) setNotice("Công việc không tồn tại hoặc bạn chưa có quyền mở."); })
+      .finally(() => { if (active) setPending(false); });
+    return () => { active = false; };
+  }, [http, taskID]);
 
   async function openTask(id: string, keepDraft = false) {
     setNotice("");
@@ -120,6 +140,16 @@ export function FadaWorkBoard() {
   }
 
   const task = detail?.item;
+  const overdue = (item: Task) => item.status !== "approved" && Date.parse(item.due_at) < Date.now();
+  const items = board?.items || [];
+  const filtered = filter === "review" && board?.lead ? items.filter(item => item.status === "submitted") :
+    filter === "overdue" ? items.filter(overdue) : items;
+  const searchHref = (key: string, value?: string) => {
+    const next = new URLSearchParams(search);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    return { search: next.toString() };
+  };
   return (
     <main className="space-y-4 p-4 sm:p-6">
       <PageHeader title={board && !board.lead ? "Việc của tôi" : "Công việc Fada"} actions={<div className="flex flex-wrap gap-2">
@@ -128,7 +158,21 @@ export function FadaWorkBoard() {
       </div>} />
       {notice && <p role="alert" className="text-sm text-destructive">{notice}</p>}
       {!board && !notice && <p role="status">Đang tải công việc…</p>}
-      {board && !task && <>
+      {taskID && !task && (
+        <Button asChild variant="ghost"><Link to={searchHref("task")}>Về bảng công việc</Link></Button>
+      )}
+      {board && !taskID && <>
+        <nav aria-label="Lọc công việc" className="flex flex-wrap gap-2">
+          <Button asChild variant={!filter ? "secondary" : "outline"}>
+            <Link to={searchHref("filter")}>Tất cả ({items.length})</Link>
+          </Button>
+          <Button asChild variant={filter === "overdue" ? "secondary" : "outline"}>
+            <Link to={searchHref("filter", "overdue")}>Quá hạn ({items.filter(overdue).length})</Link>
+          </Button>
+          {board.lead && <Button asChild variant={filter === "review" ? "secondary" : "outline"}>
+            <Link to={searchHref("filter", "review")}>Chờ duyệt ({items.filter(item => item.status === "submitted").length})</Link>
+          </Button>}
+        </nav>
         {board.lead && <Card><CardContent className="pt-4">
           <form onSubmit={assign} className="grid gap-3">
             <h2 className="font-semibold">Giao việc</h2>
@@ -150,21 +194,21 @@ export function FadaWorkBoard() {
           </form>
         </CardContent></Card>}
         <ul className="grid gap-2">
-          {board.items.map(item => <li key={item.id}>
-            <button type="button" disabled={pending} onClick={() => void openTask(item.id)}
+          {filtered.map(item => <li key={item.id}>
+            <Link to={searchHref("task", item.id)}
               className="grid w-full min-w-0 gap-1 rounded-lg border p-3 text-left hover:bg-muted">
               <span className="break-words font-medium">{item.subject}</span>
               <span className="text-sm text-muted-foreground">
                 {statuses[item.status]} · {formatDate(item.due_at)}
-                {item.status !== "approved" && Date.parse(item.due_at) < Date.now() && " · Quá hạn"}
+                {overdue(item) && " · Quá hạn"}
               </span>
-            </button>
+            </Link>
           </li>)}
         </ul>
-        {!board.items.length && <p>Chưa có công việc.</p>}
+        {!filtered.length && <p>Chưa có công việc trong mục này.</p>}
       </>}
       {board && task && detail && <Card><CardContent className="space-y-4 pt-4">
-        <Button variant="ghost" disabled={pending} onClick={() => { setDetail(undefined); setNotice(""); }}>Về bảng công việc</Button>
+        <Button asChild variant="ghost"><Link to={searchHref("task")}>Về bảng công việc</Link></Button>
         <h2 className="break-words text-xl font-semibold">{task.subject}</h2>
         {notice && <Button variant="outline" disabled={pending} onClick={() => void openTask(task.id, true)}>Tải lại trạng thái</Button>}
         <p className="text-sm text-muted-foreground">{statuses[task.status]} · {formatDate(task.due_at)}</p>

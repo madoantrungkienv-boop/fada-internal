@@ -149,9 +149,11 @@ def wire_resource_creation(gateway: Path, web: Path) -> None:
 """)
     dialog = web / "pages/agents/agent-create-dialog.tsx"
     with_auth = 'import { useAuthStore } from "@/stores/use-auth-store";\n'
+    with_auth += 'import { useFadaModelStatus } from "@/pages/fada-work/personal-model-form";\n'
     file_content = dialog.read_text(encoding="utf8")
     dialog.write_text(with_auth + file_content, encoding="utf8")
     insert(dialog, '  const provider = watch("provider");', """  const personal = useAuthStore(state => state.tenantSlug === "fada" && state.role === "operator");
+  const personalModel = useFadaModelStatus(open && personal && !initialModel);
   useEffect(() => {
     if (open && personal) setValue("provider", "fada-task-personal", { shouldValidate: true });
   }, [open, personal, setValue]);
@@ -161,12 +163,19 @@ def wire_resource_creation(gateway: Path, web: Path) -> None:
     replace(dialog, "{ open, onOpenChange, onCreate }: AgentCreateDialogProps",
             "{ open, onOpenChange, onCreate, initialModel }: AgentCreateDialogProps")
     replace(dialog, '      model: "",', '      model: initialModel ?? "",')
+    insert(dialog, '  const agentKey = watch("agentKey");', """  useEffect(() => {
+    const suggested = initialModel || personalModel?.model;
+    if (open && personal && suggested && !model) setValue("model", suggested, { shouldValidate: true });
+  }, [open, personal, initialModel, personalModel?.model, model, setValue]);
+""")
     insert(dialog, "            enabledProviders={enabledProviders}", "            personal={personal}\n")
     fields = web / "pages/agents/agent-identity-and-model-fields.tsx"
     insert(fields, "  enabledProviders: ProviderData[];", "  personal?: boolean;\n")
     insert(fields, "  enabledProviders,", "  personal,\n")
     replace(fields, "{enabledProviders.length > 0 ? (",
-            '{personal ? <p className="text-sm">Model cá nhân dùng trong Công việc</p> : enabledProviders.length > 0 ? (')
+            '{personal ? <p className="text-sm">AI cá nhân của tài khoản</p> : enabledProviders.length > 0 ? (')
+    replace(fields, '{!verifyResult && provider && !modelsLoading && models.length === 0 && (',
+            '{!personal && !verifyResult && provider && !modelsLoading && models.length === 0 && (')
     replace(fields, "disabled={!provider || !model.trim() || verifying}",
             "disabled={personal || !provider || !model.trim() || verifying}")
 
@@ -202,7 +211,60 @@ def prepare(archive: Path, destination: Path) -> None:
         '\ts.fadaPersonalHandler = h\n',
     )
     wire_pairing(gateway)
+    insert(gateway / "internal/agent/resolver.go", "\t\t// Resolve provider (tenant-aware:",
+           '\t\tif ag.Provider == "fada-task-personal" {\n'
+           '\t\t\treturn fadaPersonalLoop(ctx, deps, ag), nil\n\t\t}\n\n')
+    chat = gateway / "internal/gateway/methods/chat.go"
+    replace(chat, "type ChatMethods struct {", "type ChatMethods struct {\n\tfadaServer *gateway.Server")
+    insert(chat, "func (m *ChatMethods) SetAudioManager", "func (m *ChatMethods) SetFadaServer(server *gateway.Server) { m.fadaServer = server }\n\n")
+    insert(chat, "\tloop := primary.loop", """	var personalProvider providers.Provider
+	var personalModel string
+	if m.fadaServer != nil && m.fadaServer.UsesFadaBrowserSession(primary.client) {
+		var err error
+		personalProvider, personalModel, err = m.fadaServer.ResolveFadaBrowserChat(primary.ctx, primary.client, primary.loop.UUID())
+		if err != nil {
+			sendChatError(requests, protocol.ErrUnavailable, "Chọn Agent cá nhân, sau đó kết nối và kiểm tra model trong Thiết lập AI.")
+			return
+		}
+	}
+""")
+    replace(chat, "\tgate := m.applyTeamWorkGate(runCtxBase, params, loop, sessionKey)", """	gate := chatTeamWorkGateOutcome{message: params.Message}
+	if personalProvider == nil {
+		gate = m.applyTeamWorkGate(runCtxBase, params, loop, sessionKey)
+	}""")
+    insert(chat, "\t\t\tSessionKey:        sessionKey,", "\t\t\tProviderOverride: personalProvider,\n\t\t\tModelOverride: personalModel,\n")
+    replace(chat, 'if label := m.sessions.GetLabel(primary.ctx, sessionKey); label == "" {',
+            'if label := m.sessions.GetLabel(primary.ctx, sessionKey); personalProvider == nil && label == "" {')
+    replace(chat, 'if m.audioMgr != nil && content != "" {',
+            'if personalProvider == nil && m.audioMgr != nil && content != "" {')
+    insert(gateway / "cmd/gateway_methods.go", "\tchatMethods.SetAudioManager", "\tchatMethods.SetFadaServer(server)\n")
     web = destination / "GoClaw-Gateway/ui/web/src"
+    overview = web / "pages/overview/overview-page.tsx"
+    insert(overview, 'import { useAuthStore }', 'import { useFadaModelStatus } from "@/pages/fada-work/personal-model-form";\n')
+    insert(overview, "  const hasNoProviders =", """  const personalFada = useAuthStore(s => s.tenantSlug === "fada" && s.role === "operator");
+  const personalModel = useFadaModelStatus(personalFada);
+""")
+    insert(overview, "          {/* Provider warning */}", """          {personalFada && personalModel && (
+            <Alert>
+              <AlertTitle>{personalModel.model ? "AI cá nhân · " + personalModel.model : "Thiết lập AI cá nhân"}</AlertTitle>
+              <AlertDescription>
+                <Link to={ROUTES.SETUP} className="font-medium underline underline-offset-4">
+                  {personalModel.model ? "Đổi model hoặc kết nối" : "Kết nối và kiểm tra model"}
+                </Link>
+              </AlertDescription>
+            </Alert>
+          )}
+""")
+    replace(overview, "{(hasNoProviders || hasNoEnabledProviders) && (",
+            "{!personalFada && (hasNoProviders || hasNoEnabledProviders) && (")
+    replace(overview, "enabledProviderCount={enabledProviders.length}",
+            "enabledProviderCount={personalFada ? Number(!!personalModel?.model) : enabledProviders.length}")
+    pairing_count = web / "hooks/use-pending-pairings-count.ts"
+    insert(pairing_count, "  const [pendingCount", '  const canList = useAuthStore(s => s.role === "owner" || s.role === "admin");\n')
+    replace(pairing_count, "if (!connected) return;", "if (!connected || !canList) return;")
+    replace(pairing_count, "[ws, connected]);", "[ws, connected, canList]);")
+    replace(pairing_count, "if (showToast) {", "if (showToast && canList) {")
+    replace(pairing_count, "[fetchCount, showToast],", "[fetchCount, showToast, canList],")
     insert(
         web / "components/providers/ws-provider.tsx",
         '          // Fetch tenant memberships asynchronously',
@@ -288,6 +350,11 @@ def prepare(archive: Path, destination: Path) -> None:
         "          <SidebarItem to={ROUTES.TEAMS}",
         '          <SidebarItem to="/fada/work" icon={ClipboardList} label="Công việc Fada" collapsed={collapsed} />\n',
     )
+    sidebar = web / "components/layout/sidebar.tsx"
+    for route in ("CHANNELS", "NODES", "BUILTIN_TOOLS", "MCP", "STORAGE", "LOGS"):
+        line = next(item for item in sidebar.read_text(encoding="utf8").splitlines()
+                    if f"<SidebarItem to={{ROUTES.{route}}}" in item)
+        replace(sidebar, line, "          {isAdmin && (" + line.strip() + ")}")
     topbar = web / "components/layout/topbar.tsx"
     insert(topbar, "  const userId = useAuthStore((s) => s.userId);",
            '  const fadaAccount = useAuthStore((s) => s.tenantSlug === "fada" && !!s.senderID && !s.token);\n')
@@ -302,6 +369,8 @@ def prepare(archive: Path, destination: Path) -> None:
           )}
 
 """)
+    start = topbar.read_text(encoding="utf8").split("          {/* API Keys shortcut */}\n", 1)[1].split("\n\n", 1)[0]
+    replace(topbar, start, '          {!fadaAccount && (\n' + start + '\n          )}')
     login = web / "pages/login/login-page.tsx"
     insert(login, 'import { LoginLayout }', 'import { FadaPasswordLogin } from "@/pages/fada-work/password-login";\n')
     replace(login, '      ) : (\n        <PairingForm', '      ) : mode === "password" ? (\n'

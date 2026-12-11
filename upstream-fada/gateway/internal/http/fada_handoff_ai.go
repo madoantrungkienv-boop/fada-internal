@@ -37,6 +37,25 @@ func (user fadaWorkUser) runtimeContext(ctx context.Context) context.Context {
 	return store.WithUserID(ctx, user.id)
 }
 
+func (h *FadaPersonalHandler) ResolveBrowserChat(ctx context.Context, id uuid.UUID, active func(context.Context) bool) (providers.Provider, string, error) {
+	if h.work == nil || id == uuid.Nil {
+		return nil, "", providerresolve.ErrFadaPersonalUnavailable
+	}
+	allowed := func(ctx context.Context) bool {
+		if !active(ctx) {
+			return false
+		}
+		ag, err := h.work.selectAgent(ctx, id)
+		return err == nil && ag.Provider == "fada-task-personal" && ag.OwnerID == store.UserIDFromContext(ctx)
+	}
+	ref, err := h.personal.ReadFadaPersonalProvider(ctx)
+	if err != nil || ref.Model == "" {
+		return nil, "", providerresolve.ErrFadaPersonalUnavailable
+	}
+	provider, _, err := providerresolve.NewFadaPersonalProvider(ctx, h.personal, allowed, ref.ID, ref.Generation, ref.Model, false)
+	return provider, ref.Model, err
+}
+
 func (h fadaWorkHandler) modelStatus(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {
 	ref, err := h.personal.personal.ReadFadaPersonalProvider(user.runtimeContext(r.Context()))
 	label := ""

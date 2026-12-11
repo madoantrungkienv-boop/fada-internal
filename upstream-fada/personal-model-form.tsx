@@ -5,6 +5,20 @@ import { useHttp } from "@/hooks/use-ws";
 
 export type PersonalModelConnection = { connected: boolean; kind?: string; provider_label?: string; model?: string; agent_id?: string };
 export const personalModelPath = "/v1/fada-work/model";
+export function useFadaModelStatus(enabled: boolean) {
+  const http = useHttp();
+  const [connection, setConnection] = useState<PersonalModelConnection>();
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    void http.get<PersonalModelConnection>(personalModelPath).then(value => {
+      if (active) setConnection(value);
+    }).catch(() => { if (active) setConnection(undefined); });
+    return () => { active = false; };
+  }, [enabled, http]);
+  return enabled ? connection : undefined;
+}
+
 type Provider = { kind: string; label: string };
 const keyPages: Record<string, string> = {
   openai: "https://platform.openai.com/api-keys",

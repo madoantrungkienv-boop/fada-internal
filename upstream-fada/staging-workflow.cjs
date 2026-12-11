@@ -98,6 +98,17 @@ async function stagingPairing(owner, tenant, account, other, lead) {
     });
     assert.equal(agent.owner_id, account.user);
     assert.equal(agent.provider, 'fada-task-personal');
+    if (process.env.FADA_TEST_NATIVE_PERSONAL_CHAT === '1') {
+      const chatRequest = { agentId: agent.agent_key, message: 'FADA_QA_CHAT_PROBE', stream: false };
+      await assert.rejects(rpc(memberSocket, 'chat.send', chatRequest));
+      await pairedRequest(root + '/model', 200, 'PUT', { kind: 'openai', credential: 'fada-local-simulator-fixture' });
+      await pairedRequest(root + '/model', 200, 'PATCH', { model: 'gpt-4.1-mini' });
+      const chat = await rpc(memberSocket, 'chat.send', chatRequest);
+      assert.equal(chat.content, 'FADA_STAGE_DRAFT');
+      await pairedRequest(root + '/model', 200, 'DELETE');
+      await assert.rejects(rpc(memberSocket, 'chat.send', chatRequest));
+      console.log('PASS native Chat uses a paired member credential and stops after disconnect');
+    }
 
     if (process.env.FADA_TEST_SKILL_ZIP) {
       const file = require('node:fs').readFileSync(process.env.FADA_TEST_SKILL_ZIP);
@@ -413,10 +424,28 @@ async function browserFlow(lead, member, subject) {
     await manager.getByLabel('Hạn hoàn thành').fill('2027-01-01T15:00');
     await manager.getByRole('button', { name: 'Giao việc', exact: true }).click();
     await manager.getByText(subject, { exact: true }).waitFor();
+    if (process.env.FADA_TEST_NATIVE_PERSONAL_CHAT === '1') {
+      const lateSubject = 'Quá hạn ' + subject;
+      await request('/v1/fada-work', lead.key, 201, 'POST', {
+        subject: lateSubject, brief: 'Staging overdue filter', assignee: member.user,
+        due_at: new Date(Date.now() - 3600000).toISOString(),
+      });
+      await manager.reload();
+      await manager.getByRole('link', { name: /Quá hạn \(/ }).click();
+      await manager.getByText(lateSubject, { exact: true }).waitFor();
+      assert.equal(await manager.getByText(subject, { exact: true }).count(), 0);
+      await manager.getByRole('link', { name: /Tất cả \(/ }).click();
+      await manager.getByText(subject, { exact: true }).waitFor();
+    }
 
     const employee = await login(member);
     await employee.getByRole('heading', { name: 'Việc của tôi' }).waitFor();
     await employee.getByText(subject, { exact: true }).click();
+    if (process.env.FADA_TEST_NATIVE_PERSONAL_CHAT === '1') {
+      await employee.waitForURL(/\?task=/);
+      await employee.reload();
+      await employee.getByRole('heading', { name: subject, exact: true }).waitFor();
+    }
     await employee.getByRole('button', { name: 'Nhận việc', exact: true }).click();
     await employee.getByRole('button', { name: 'Kết nối model', exact: true }).waitFor();
     assert.equal(await employee.getByRole('button', { name: 'Chạy agent', exact: true }).isEnabled(), false);
@@ -425,6 +454,9 @@ async function browserFlow(lead, member, subject) {
     await employee.getByText('Bản nộp thủ công', { exact: true }).waitFor();
 
     await manager.reload();
+    if (process.env.FADA_TEST_NATIVE_PERSONAL_CHAT === '1') {
+      await manager.getByRole('link', { name: /Chờ duyệt \(/ }).click();
+    }
     await manager.getByText(subject, { exact: true }).click();
     await manager.getByText('Bản nộp thủ công', { exact: true }).waitFor();
     await manager.getByRole('button', { name: 'Duyệt', exact: true }).click();
