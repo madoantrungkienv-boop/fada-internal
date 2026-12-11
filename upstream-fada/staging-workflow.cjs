@@ -151,8 +151,14 @@ async function stagingPairing(owner, tenant, account, other, lead) {
           await page.getByRole('button', { name: 'Lưu kết nối', exact: true }).click();
           await page.getByRole('heading', { name: 'Chọn model', exact: true }).waitFor();
           await page.getByPlaceholder('Nhập hoặc chọn model').fill('gpt-4.1-mini');
+          await page.keyboard.press('Escape');
+          const verification = page.waitForResponse(response =>
+            response.url().endsWith('/v1/fada-work/model') && response.request().method() === 'PATCH');
           await page.getByRole('button', { name: 'Kiểm tra và lưu model', exact: true }).click();
-          await page.getByLabel('Agent mặc định', { exact: true }).selectOption(agent.id);
+          const verified = await verification;
+          assert.equal(verified.status(), 200, await verified.text());
+          await page.getByRole('heading', { name: 'Chọn Agent GoClaw' }).waitFor();
+          await page.getByLabel('Agent mặc định').selectOption(agent.id);
           await page.getByRole('button', { name: 'Lưu và vào Công việc Fada', exact: true }).click();
           console.log('PASS browser completed Provider, verified Model and saved Agent');
         } else {
@@ -167,8 +173,9 @@ async function stagingPairing(owner, tenant, account, other, lead) {
           await page.reload();
           await page.getByText(subject, { exact: true }).click();
           await page.getByRole('button', { name: 'Nhận việc', exact: true }).click();
-          await page.getByRole('button', { name: 'Chạy agent', exact: true }).waitFor();
-          assert.equal(await page.getByLabel('Agent GoClaw', { exact: true }).inputValue(), agent.id);
+          await page.getByRole('button', { name: 'Chạy agent', exact: true })
+            .and(page.locator('button:enabled')).waitFor();
+          assert.equal(await page.getByLabel('Agent GoClaw').inputValue(), agent.id);
           assert.equal(await page.getByLabel('Tên model', { exact: true }).inputValue(), 'gpt-4.1-mini');
           console.log('PASS native task editor prefilled the verified model and default Agent');
         }
