@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useHttp } from "@/hooks/use-ws";
-import { PersonalModelForm, personalModelPath, type PersonalModelConnection } from "./personal-model-form";
+import { FadaAISetup } from "./ai-setup";
+import { personalModelPath, type PersonalModelConnection } from "./personal-model-form";
 
 type Resource = { id: string; name: string };
 const base = "/v1/fada-work";
@@ -57,6 +58,27 @@ export function TaskAI({ id, revision, onDraft }: {
     }
   }
 
+  async function finishSetup() {
+    setConfiguring(false);
+    setBusy(true);
+    setMessage("");
+    try {
+      const [status, available] = await Promise.all([
+        http.get<PersonalModelConnection>(personalModelPath), http.get<Resource[]>(base + "/agents"),
+      ]);
+      setConnection(status);
+      setAgents(available);
+      setModel(status.model || "");
+      setAgent(current => available.some(item => item.id === status.agent_id) ? status.agent_id || "" :
+        available.some(item => item.id === current) ? current : "");
+      setSkill("");
+    } catch {
+      setMessage("Chưa tải lại được kết nối. Bạn có thể tiếp tục nộp kết quả thủ công.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function run() {
     setBusy(true);
     setMessage("");
@@ -81,12 +103,7 @@ export function TaskAI({ id, revision, onDraft }: {
         </Button>
         {connection.connected && <Button variant="ghost" disabled={busy} onClick={() => void disconnect()}>Ngắt kết nối</Button>}
       </div>}
-      {configuring && <PersonalModelForm initialKind={connection?.kind} onSave={saved => {
-        setConnection(saved);
-        setModel(saved.model || "");
-        setConfiguring(false);
-        setMessage("");
-      }} />}
+      {configuring ? <FadaAISetup embedded onFinish={() => void finishSetup()} /> : <>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="grid gap-1">Agent GoClaw
           <select className="rounded-md border bg-background p-2" value={agent}
@@ -107,6 +124,7 @@ export function TaskAI({ id, revision, onDraft }: {
       <Button disabled={busy || !connection?.connected || !agent || !model.trim()} onClick={() => void run()}>
         {busy ? "Đang xử lý…" : "Chạy agent"}
       </Button>
+      </>}
     </section>
   );
 }

@@ -136,7 +136,11 @@ async function stagingPairing(owner, tenant, account, other, lead) {
         if (process.env.FADA_MULTI_PROVIDER === '1') {
           const oauth = await pairedRequest(root + '/model/openrouter/start', 200, 'POST', {});
           await pairedRequest(root + '/model/openrouter/exchange', 200, 'POST', { code: 'stage-code', state: oauth.state });
-          for (const [kind, model] of [['openrouter', 'openai/stage-or'], ['gemini_native', 'gemini-stage'], ['anthropic_native', 'claude-stage']]) {
+          const modelFixtures = [['openrouter', 'openai/stage-or'], ['gemini_native', 'gemini-stage'], ['anthropic_native', 'claude-stage']];
+          if (process.env.FADA_PASSPORT_FLOW === '1') {
+            modelFixtures.push(['moonshot', 'kimi-stage'], ['cohere', 'command-stage'], ['ollama_cloud', 'gemma-stage']);
+          }
+          for (const [kind, model] of modelFixtures) {
             if (kind !== 'openrouter') {
               await pairedRequest(root + '/model', 200, 'PUT', { kind, credential: 'fixture-' + kind });
             }
@@ -224,6 +228,24 @@ async function stagingPairing(owner, tenant, account, other, lead) {
             .and(page.locator('button:enabled')).waitFor();
           assert.equal(await page.getByLabel('Agent GoClaw').inputValue(), agent.id);
           assert.equal(await page.getByLabel('Tên model', { exact: true }).inputValue(), 'gpt-4.1-mini');
+          if (process.env.FADA_PASSPORT_FLOW === '1') {
+            const draft = page.getByLabel('Kết quả công việc', { exact: true });
+            await draft.fill('Bản nháp đang viết');
+            await page.getByRole('button', { name: 'Đổi kết nối model', exact: true }).click();
+            await page.getByRole('link', { name: 'Mở kết nối OpenRouter ở tab mới' }).waitFor();
+            await page.getByLabel('Nhà cung cấp API').selectOption('moonshot');
+            await page.getByLabel('API key', { exact: true }).fill('fixture-moonshot');
+            await page.getByRole('button', { name: 'Lưu kết nối', exact: true }).click();
+            await page.getByPlaceholder('Nhập hoặc chọn model').fill('kimi-stage');
+            await page.keyboard.press('Escape');
+            await page.getByRole('button', { name: 'Kiểm tra và lưu model', exact: true }).click();
+            await page.getByLabel('Agent mặc định').selectOption(agent.id);
+            await page.getByRole('button', { name: 'Lưu và quay lại task', exact: true }).click();
+            await page.getByRole('button', { name: 'Chạy agent', exact: true }).and(page.locator('button:enabled')).waitFor();
+            assert.equal(await draft.inputValue(), 'Bản nháp đang viết');
+            assert.equal(await page.getByLabel('Tên model', { exact: true }).inputValue(), 'kimi-stage');
+            console.log('PASS native provider setup inside task retains the draft and activates the new model');
+          }
           console.log('PASS native task editor prefilled the verified model and default Agent');
         }
         await rpc(owner, 'device.pair.revoke', { senderId: approved.paired.sender_id, channel: 'browser' });

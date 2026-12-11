@@ -6,6 +6,15 @@ import { useHttp } from "@/hooks/use-ws";
 export type PersonalModelConnection = { connected: boolean; kind?: string; provider_label?: string; model?: string; agent_id?: string };
 export const personalModelPath = "/v1/fada-work/model";
 type Provider = { kind: string; label: string };
+const keyPages: Record<string, string> = {
+  openai: "https://platform.openai.com/api-keys",
+  openrouter: "https://openrouter.ai/settings/keys",
+  anthropic_native: "https://platform.claude.com/settings/keys",
+  gemini_native: "https://aistudio.google.com/apikey",
+  moonshot: "https://platform.kimi.ai/docs/get-your-api-key",
+  cohere: "https://dashboard.cohere.com/api-keys",
+  ollama_cloud: "https://ollama.com/settings/keys",
+};
 
 export function PersonalModelForm({ initialKind, onSave }: {
   initialKind?: string;
@@ -16,6 +25,9 @@ export function PersonalModelForm({ initialKind, onSave }: {
   const [error, setError] = useState("");
   const [presets, setPresets] = useState<Provider[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [chosenKind, setChosenKind] = useState("");
+  const kind = chosenKind || initialKind || "openai";
+  const keyPage = keyPages[kind];
 
   useEffect(() => {
     let active = true;
@@ -48,14 +60,16 @@ export function PersonalModelForm({ initialKind, onSave }: {
   return (
     <form onSubmit={save} className="grid gap-3">
       <label className="grid gap-1 text-sm">Nhà cung cấp API
-        <select key={presets.length ? initialKind : "loading"} className="rounded-md border bg-background p-2" name="kind"
-          defaultValue={initialKind || "openai"} disabled={!presets.length}>
+        <select className="rounded-md border bg-background p-2" name="kind"
+          value={presets.length ? kind : ""} onChange={event => setChosenKind(event.target.value)} disabled={!presets.length}>
           {presets.map(provider => <option key={provider.kind} value={provider.kind}>{provider.label}</option>)}
         </select>
       </label>
       <label className="grid gap-1 text-sm">API key
         <Input name="credential" type="password" autoComplete="off" required />
       </label>
+      {keyPage && <a className="w-fit text-sm text-primary underline" href={keyPage} target="_blank"
+        rel="noopener noreferrer">Mở trang lấy API key</a>}
       {(error || loadFailed) && <p role="alert" className="text-sm text-destructive">
         {error || "Chưa tải được danh sách nhà cung cấp. Hãy tải lại trang."}
       </p>}

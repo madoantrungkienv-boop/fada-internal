@@ -10,7 +10,7 @@ import { PersonalModelForm, personalModelPath, type PersonalModelConnection } fr
 
 type Resource = { id: string; name: string };
 
-export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
+export function FadaAISetup({ onFinish, embedded = false }: { onFinish: () => void; embedded?: boolean }) {
   const http = useHttp();
   const { createAgent } = useAgents();
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -34,7 +34,7 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (oauthStarted.current || url.searchParams.get("openrouter") !== "1") return;
+    if (embedded || oauthStarted.current || url.searchParams.get("openrouter") !== "1") return;
     oauthStarted.current = true;
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
@@ -51,7 +51,7 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
       .then(adoptConnection)
       .catch(() => setError("Không kết nối được OpenRouter. Hãy bắt đầu lại từ nút Kết nối tài khoản."))
       .finally(() => setBusy(false));
-  }, [http]);
+  }, [embedded, http]);
 
   async function startOpenRouter() {
     setBusy(true);
@@ -127,21 +127,51 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
     }
   }
 
+  async function useSavedConnection() {
+    setBusy(true);
+    setError("");
+    try {
+      const value = await http.get<PersonalModelConnection>(personalModelPath);
+      if (!value.connected) {
+        setError("Chưa có kết nối. Hãy cấp quyền OpenRouter hoặc nhập API key.");
+        return;
+      }
+      setConnection(value);
+      if (embedded && value.model && value.agent_id) {
+        onFinish();
+        return;
+      }
+      setModel(value.model || "");
+      setAgent(value.agent_id || "");
+      setStep(2);
+    } catch {
+      setError("Chưa tải được kết nối hiện tại.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
-      <SetupStepper currentStep={step} completedSteps={step === 3 ? [1, 2] : step === 2 ? [1] : []} />
+      {!embedded && <SetupStepper currentStep={step} completedSteps={step === 3 ? [1, 2] : step === 2 ? [1] : []} />}
       <Card><CardContent className="space-y-4 pt-4">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {step === 1 && <>
           <h2 className="text-lg font-semibold">Kết nối AI cá nhân</h2>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void startOpenRouter()}>
+          {embedded ? <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <a href="/setup" target="_blank" rel="noopener noreferrer">Mở kết nối OpenRouter ở tab mới</a>
+            </Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => void useSavedConnection()}>Tải kết nối đã lưu</Button>
+          </div> : <Button type="button" variant="outline" disabled={busy} onClick={() => void startOpenRouter()}>
             Kết nối tài khoản OpenRouter
-          </Button>
+          </Button>}
           <fieldset disabled={busy} className="space-y-3">
             <legend className="mb-2 text-sm text-muted-foreground">Hoặc nhập API key cá nhân</legend>
             <PersonalModelForm initialKind={connection?.kind} onSave={adoptConnection} />
           </fieldset>
-          {connection?.connected && <Button variant="outline" disabled={busy} onClick={() => { setError(""); setStep(2); }}>Dùng kết nối đã lưu</Button>}
+          {!embedded && connection?.connected && <Button variant="outline" disabled={busy} onClick={() => void useSavedConnection()}>Dùng kết nối đã lưu</Button>}
+          {embedded && connection?.connected && <Button variant="outline" disabled={busy} onClick={() => { setError(""); setStep(2); }}>Đổi model đang dùng</Button>}
         </>}
         {step === 2 && <>
           <h2 className="text-lg font-semibold">Chọn model</h2>
@@ -167,7 +197,7 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => setCreateOpen(true)}>Tạo Agent</Button>
-            <Button disabled={busy || !agent} onClick={() => void finish()}>Lưu và vào Công việc Fada</Button>
+            <Button disabled={busy || !agent} onClick={() => void finish()}>{embedded ? "Lưu và quay lại task" : "Lưu và vào Công việc Fada"}</Button>
           </div>
           <AgentCreateDialog open={createOpen} onOpenChange={setCreateOpen} initialModel={model}
             onCreate={async data => {
@@ -181,7 +211,7 @@ export function FadaAISetup({ onFinish }: { onFinish: () => void }) {
             setError("");
             setStep(step === 3 ? 2 : 1);
           }}>Quay lại</Button>}
-          <Button variant="ghost" disabled={busy} onClick={onFinish}>Vào Công việc Fada</Button>
+          <Button variant="ghost" disabled={busy} onClick={onFinish}>{embedded ? "Quay lại task" : "Vào Công việc Fada"}</Button>
         </div>
       </CardContent></Card>
     </>

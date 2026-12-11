@@ -21,6 +21,9 @@ func FadaProviderPresets() []FadaProviderPreset {
 		{"xai", "xAI (Grok)", "https://api.x.ai/v1"},
 		{"dashscope", "DashScope (Qwen)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"},
 		{"zai", "Z.ai (GLM)", "https://api.z.ai/api/paas/v4"},
+		{"moonshot", "Kimi (Moonshot API)", "https://api.moonshot.ai/v1"},
+		{"cohere", "Cohere", "https://api.cohere.ai/compatibility/v1"},
+		{"ollama_cloud", "Ollama Cloud", "https://ollama.com/v1"},
 	}
 }
 
