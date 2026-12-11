@@ -18,6 +18,8 @@ func (h fadaWorkHandler) registerAI(mux *http.ServeMux, base string) {
 	}
 	mux.HandleFunc("GET "+base+"/model", h.protect(h.modelStatus))
 	mux.HandleFunc("PUT "+base+"/model", h.protect(h.connectModel))
+	mux.HandleFunc("GET "+base+"/model/catalog", h.protect(h.personalModelCatalog))
+	mux.HandleFunc("PATCH "+base+"/model", h.protect(h.choosePersonalModel))
 	mux.HandleFunc("DELETE "+base+"/model", h.protect(h.disconnectModel))
 	mux.HandleFunc("GET "+base+"/agents", h.protect(h.listAgents))
 	mux.HandleFunc("GET "+base+"/skills", h.protect(h.listSkills))
@@ -33,7 +35,7 @@ func (user fadaWorkUser) runtimeContext(ctx context.Context) context.Context {
 
 func (h fadaWorkHandler) modelStatus(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {
 	ref, err := h.personal.personal.ReadFadaPersonalProvider(user.runtimeContext(r.Context()))
-	writeJSON(w, http.StatusOK, map[string]any{"connected": err == nil, "kind": ref.Kind})
+	writeJSON(w, http.StatusOK, map[string]any{"connected": err == nil, "kind": ref.Kind, "model": ref.Model, "agent_id": ref.AgentID})
 }
 
 func (h fadaWorkHandler) connectModel(w http.ResponseWriter, r *http.Request, user fadaWorkUser) {
@@ -134,6 +136,10 @@ func (h fadaWorkHandler) run(w http.ResponseWriter, r *http.Request, user fadaWo
 		fadaWorkError(w, http.StatusConflict, "connect_personal_model")
 		return
 	}
+	model := strings.TrimSpace(input.Model)
+	if model == "" {
+		model = ref.Model
+	}
 	authorize := func(ctx context.Context) bool {
 		current, ok := h.identity(r.WithContext(ctx))
 		if !ok || current.id != user.id || current.tenant != user.tenant {
@@ -147,13 +153,13 @@ func (h fadaWorkHandler) run(w http.ResponseWriter, r *http.Request, user fadaWo
 		return err == nil && work.taskSkillAllowed(ctx, input.Agent, input.Skill)
 	}
 	provider, recheck, err := providerresolve.NewFadaPersonalProvider(ctx, h.personal.personal, authorize,
-		ref.ID, ref.Generation, strings.TrimSpace(input.Model), false)
+		ref.ID, ref.Generation, model, false)
 	if err != nil {
 		fadaWorkError(w, http.StatusConflict, "personal_model_unavailable")
 		return
 	}
 	result, err := work.runAgent(ctx, fadaWorkRun{
-		AgentID: input.Agent, TaskID: item.ID, Model: strings.TrimSpace(input.Model), Skill: input.Skill,
+		AgentID: input.Agent, TaskID: item.ID, Model: model, Skill: input.Skill,
 		Message: item.Subject + "\n\n" + item.Brief,
 	}, agent, provider)
 	if err != nil || result == nil || recheck(ctx) != nil {

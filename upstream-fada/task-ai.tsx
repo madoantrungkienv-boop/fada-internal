@@ -28,6 +28,8 @@ export function TaskAI({ id, revision, onDraft }: {
         if (!active) return;
         setConnection(status);
         setAgents(available);
+        setModel(status.model || "");
+        if (available.some(item => item.id === status.agent_id)) setAgent(status.agent_id || "");
       })
       .catch(() => { if (active) setMessage("Chưa tải được công cụ AI. Bạn vẫn có thể nhập và nộp kết quả."); });
     return () => { active = false; };
@@ -47,6 +49,7 @@ export function TaskAI({ id, revision, onDraft }: {
     setMessage("");
     try {
       setConnection(await http.delete(personalModelPath));
+      setModel("");
     } catch {
       setMessage("Chưa ngắt được kết nối model cá nhân.");
     } finally {
@@ -80,6 +83,7 @@ export function TaskAI({ id, revision, onDraft }: {
       </div>}
       {configuring && <PersonalModelForm initialKind={connection?.kind} onSave={saved => {
         setConnection(saved);
+        setModel(saved.model || "");
         setConfiguring(false);
         setMessage("");
       }} />}

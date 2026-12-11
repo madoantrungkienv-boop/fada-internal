@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useHttp } from "@/hooks/use-ws";
 
-export type PersonalModelConnection = { connected: boolean; kind?: string };
+export type PersonalModelConnection = { connected: boolean; kind?: string; model?: string; agent_id?: string };
 export const personalModelPath = "/v1/fada-work/model";
 
 export function PersonalModelForm({ initialKind, onSave }: {

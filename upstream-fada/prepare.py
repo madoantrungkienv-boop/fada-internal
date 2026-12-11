@@ -157,6 +157,10 @@ def wire_resource_creation(gateway: Path, web: Path) -> None:
   }, [open, personal, setValue]);
 
 """)
+    insert(dialog, "  open: boolean;", "  initialModel?: string;\n")
+    replace(dialog, "{ open, onOpenChange, onCreate }: AgentCreateDialogProps",
+            "{ open, onOpenChange, onCreate, initialModel }: AgentCreateDialogProps")
+    replace(dialog, '      model: "",', '      model: initialModel ?? "",')
     insert(dialog, "            enabledProviders={enabledProviders}", "            personal={personal}\n")
     fields = web / "pages/agents/agent-identity-and-model-fields.tsx"
     insert(fields, "  enabledProviders: ProviderData[];", "  personal?: boolean;\n")
@@ -214,33 +218,21 @@ def prepare(archive: Path, destination: Path) -> None:
 """,
     )
     setup = web / "pages/setup/setup-page.tsx"
-    insert(setup, 'import { SetupLayout }', """import { PersonalModelForm } from "@/pages/fada-work/personal-model-form";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-""")
-    insert(setup, '  const { currentTenantId, currentTenantSlug } = useTenants();', """  const personalFada = useAuthStore(s => s.connected && s.tenantSlug === "fada" && s.role === "operator");
-""")
+    insert(setup, 'import { SetupLayout }',
+           'import { FadaAISetup } from "@/pages/fada-work/ai-setup";\n')
+    insert(setup, '  const { currentTenantId, currentTenantSlug } = useTenants();',
+           '  const personalFada = useAuthStore(s => s.connected && s.tenantSlug === "fada" && s.role === "operator");\n')
+    replace(setup, 'if (currentStep === ("complete" as SetupStep)) {',
+            'if (!personalFada && currentStep === ("complete" as SetupStep)) {')
+    replace(setup, '[currentStep, loading, initialized, navigate]',
+            '[currentStep, loading, initialized, navigate, personalFada]')
     insert(setup, "  const completedSteps: number[] = [];", """  if (personalFada) {
-    const continueTo = (path: string) => {
-      markSetupSkipped({ userId, tenantId: currentTenantId, tenantSlug: currentTenantSlug });
-      navigate(path, { replace: true });
-    };
     return (
       <SetupLayout>
-        <Card>
-          <CardContent className="space-y-4 pt-4">
-            <h2 className="text-lg font-semibold">Kết nối AI cá nhân</h2>
-            <p className="text-sm text-muted-foreground">
-              Dùng API key OpenAI hoặc OpenRouter để chạy Agent trong Công việc Fada.
-              Kết nối bằng gói ChatGPT Subscription chưa hỗ trợ ở cấp cá nhân.
-            </p>
-            <PersonalModelForm onSave={() => continueTo(ROUTES.AGENTS)} />
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => continueTo(ROUTES.AGENTS)}>Tạo Agent trước</Button>
-              <Button type="button" variant="ghost" onClick={() => continueTo("/fada/work")}>Vào Công việc Fada</Button>
-            </div>
-          </CardContent>
-        </Card>
+        <FadaAISetup onFinish={() => {
+          markSetupSkipped({ userId, tenantId: currentTenantId, tenantSlug: currentTenantSlug });
+          navigate("/fada/work", { replace: true });
+        }} />
       </SetupLayout>
     );
   }
@@ -249,7 +241,7 @@ import { Card, CardContent } from "@/components/ui/card";
     wire_resource_creation(gateway, web)
     module = web / "pages/fada-work"
     module.mkdir()
-    for component in ("work-board.tsx", "task-ai.tsx", "personal-model-form.tsx", "accounts-page.tsx"):
+    for component in ("work-board.tsx", "task-ai.tsx", "personal-model-form.tsx", "accounts-page.tsx", "ai-setup.tsx"):
         copyfile(Path(__file__).with_name(component), module / component)
     routes = web / "routes.tsx"
     insert(

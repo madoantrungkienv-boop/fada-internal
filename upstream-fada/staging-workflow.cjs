@@ -107,14 +107,23 @@ async function stagingPairing(owner, tenant, account, other, lead) {
         await pairedRequest(root + '/model', 200, 'PUT', {
           kind: 'openai', credential: 'fada-local-simulator-fixture',
         });
-        const input = { agent: agent.id, skill: skill.slug, model: 'gpt-4.1-mini', revision: 2 };
+        assert.deepEqual(await pairedRequest(root + '/model/catalog', 200), ['gpt-4.1-mini']);
+        await pairedRequest(root + '/model', 502, 'PATCH', { model: 'unavailable-model' });
+        assert.equal((await pairedRequest(root + '/model', 200)).model, '');
+        await pairedRequest(root + '/model', 200, 'PATCH', { model: 'gpt-4.1-mini' });
+        await pairedRequest(root + '/model', 200, 'PATCH', { agent_id: agent.id });
+        const selected = await pairedRequest(root + '/model', 200);
+        assert.equal(selected.model, 'gpt-4.1-mini');
+        assert.equal(selected.agent_id, agent.id);
+        assert.equal((await request(root + '/model', other.key, 200)).model, '');
+        const input = { agent: agent.id, skill: skill.slug, revision: 2 };
         const draft = await pairedRequest(path + '/run', 200, 'POST', input);
         assert.equal(draft.content, 'FADA_STAGE_DRAFT');
         await pairedRequest(root + '/model', 200, 'DELETE');
         await pairedRequest(path + '/run', 409, 'POST', input);
         await pairedRequest(path, 200, 'POST', { action: 'submit', revision: 2, content: draft.content });
         await request(path, lead.key, 200, 'POST', { action: 'approve', revision: 3 });
-        console.log('PASS paired Member task runs own Agent and Skill with personal model simulator, revokes and submits draft');
+        console.log('PASS model catalog, rejected model leaves selection empty, verified model and Agent persist and run the paired Member task');
       }
     }
 
@@ -137,8 +146,32 @@ async function stagingPairing(owner, tenant, account, other, lead) {
         const approved = await rpc(owner, 'device.pair.approve', { code });
         await page.waitForURL('**/setup', { timeout: 20000 });
         await page.getByRole('heading', { name: 'Kết nối AI cá nhân' }).waitFor();
-        await page.getByRole('button', { name: 'Vào Công việc Fada', exact: true }).click();
+        if (process.env.FADA_MOCK_PROVIDER === '1') {
+          await page.getByLabel('API key', { exact: true }).fill('fada-local-simulator-fixture');
+          await page.getByRole('button', { name: 'Lưu kết nối', exact: true }).click();
+          await page.getByRole('heading', { name: 'Chọn model', exact: true }).waitFor();
+          await page.getByPlaceholder('Nhập hoặc chọn model').fill('gpt-4.1-mini');
+          await page.getByRole('button', { name: 'Kiểm tra và lưu model', exact: true }).click();
+          await page.getByLabel('Agent mặc định', { exact: true }).selectOption(agent.id);
+          await page.getByRole('button', { name: 'Lưu và vào Công việc Fada', exact: true }).click();
+          console.log('PASS browser completed Provider, verified Model and saved Agent');
+        } else {
+          await page.getByRole('button', { name: 'Vào Công việc Fada', exact: true }).click();
+        }
         await page.getByRole('heading', { name: 'Việc của tôi' }).waitFor();
+        if (process.env.FADA_MOCK_PROVIDER === '1') {
+          const subject = 'Setup defaults ' + randomUUID();
+          await request(root, lead.key, 201, 'POST', {
+            subject, brief: 'Check persisted AI preferences', assignee: account.user, due_at: '2027-01-01T08:00:00Z',
+          });
+          await page.reload();
+          await page.getByText(subject, { exact: true }).click();
+          await page.getByRole('button', { name: 'Nhận việc', exact: true }).click();
+          await page.getByRole('button', { name: 'Chạy agent', exact: true }).waitFor();
+          assert.equal(await page.getByLabel('Agent GoClaw', { exact: true }).inputValue(), agent.id);
+          assert.equal(await page.getByLabel('Tên model', { exact: true }).inputValue(), 'gpt-4.1-mini');
+          console.log('PASS native task editor prefilled the verified model and default Agent');
+        }
         await rpc(owner, 'device.pair.revoke', { senderId: approved.paired.sender_id, channel: 'browser' });
         console.log('PASS Member signs in with native Pairing UI and enters Fada work in the same session');
       } finally {
