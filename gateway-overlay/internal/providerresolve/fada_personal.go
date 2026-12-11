@@ -12,7 +12,7 @@ import (
 )
 
 var ErrFadaPersonalUnavailable = errors.New("personal model is unavailable")
-var fadaPersonalModel = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+(?:/[a-zA-Z0-9_.:-]+)?$`)
+var fadaPersonalModel = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+(?:/[a-zA-Z0-9_.:-]+)*$`)
 
 type FadaCredentialStore interface {
 	LoadFadaPersonalCredential(context.Context, uuid.UUID, int64) (string, string, error)
@@ -60,7 +60,17 @@ func NewFadaPersonalProvider(ctx context.Context, credentials FadaCredentialStor
 		return nil, nil, ErrFadaPersonalUnavailable
 	}
 	base, key, err := credentials.LoadFadaPersonalCredential(ctx, id, generation)
-	if err != nil || key == "" || (base != "https://api.openai.com/v1" && base != "https://openrouter.ai/api/v1") {
+	if err != nil || key == "" {
+		return nil, nil, ErrFadaPersonalUnavailable
+	}
+	var kind string
+	for _, preset := range providers.FadaProviderPresets() {
+		if preset.Base == base {
+			kind = preset.Kind
+			break
+		}
+	}
+	if kind == "" {
 		return nil, nil, ErrFadaPersonalUnavailable
 	}
 	recheck := func(ctx context.Context) error {
@@ -84,6 +94,11 @@ func NewFadaPersonalProvider(ctx context.Context, credentials FadaCredentialStor
 	}
 	client.Transport = guarded
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	provider := providers.NewOpenAIProvider("fada-personal", key, base, model).WithHTTPClient(client)
+	if kind == "anthropic_native" {
+		provider := providers.NewAnthropicProvider(key, providers.WithAnthropicBaseURL(base),
+			providers.WithAnthropicModel(model), providers.WithAnthropicHTTPClient(client))
+		return provider, recheck, nil
+	}
+	provider := providers.NewOpenAIProvider(kind, key, base, model).WithHTTPClient(client).WithProviderType(kind)
 	return provider, recheck, nil
 }

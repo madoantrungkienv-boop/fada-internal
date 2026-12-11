@@ -10,6 +10,7 @@ from zipfile import ZipFile
 SOURCE_DIGEST = '282196961fe55840cecfd27650e1390b86e28fc49ebe738c1149623c8b6d17e0'
 ROOT = Path(__file__).resolve().parent
 FILES = (
+    'internal/providers/fada_personal_catalog.go',
     'migrations/000101_fada_personal_providers.up.sql',
     'migrations/000101_fada_personal_providers.down.sql',
     'internal/store/pg/fada_personal_providers.go',

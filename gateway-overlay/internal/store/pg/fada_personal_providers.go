@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nextlevelbuilder/goclaw/internal/crypto"
+	"github.com/nextlevelbuilder/goclaw/internal/providers"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 )
 
@@ -23,6 +24,8 @@ type FadaPersonalProviderRef struct {
 	DisplayName string    `json:"display_name"`
 	Kind        string    `json:"kind"`
 	Generation  int64     `json:"generation"`
+	Model       string    `json:"model,omitempty"`
+	AgentID     string    `json:"agent_id,omitempty"`
 }
 
 const fadaProviderMember = `
@@ -39,14 +42,12 @@ func fadaProviderActor(ctx context.Context) (uuid.UUID, string, error) {
 }
 
 func fadaProviderHost(kind string) (string, bool) {
-	switch kind {
-	case "openai":
-		return "https://api.openai.com/v1", true
-	case "openrouter":
-		return "https://openrouter.ai/api/v1", true
-	default:
-		return "", false
+	for _, preset := range providers.FadaProviderPresets() {
+		if preset.Kind == kind {
+			return preset.Base, true
+		}
 	}
+	return "", false
 }
 
 // SetFadaPersonalProvider stores an encrypted connection for the authenticated
@@ -93,9 +94,10 @@ func (s *PGProviderStore) ReadFadaPersonalProvider(ctx context.Context) (FadaPer
 	}
 	var ref FadaPersonalProviderRef
 	err = s.db.QueryRowContext(ctx, `
-		SELECT id, display_name, settings->>'fada_kind', fada_generation
+		SELECT id, display_name, settings->>'fada_kind', fada_generation,
+		COALESCE(settings->>'fada_model',''), COALESCE(settings->>'fada_agent_id','')
 		FROM llm_providers WHERE tenant_id = $1 AND owner_user_id = $2 AND enabled
-		AND `+fadaProviderMember, tenant, user).Scan(&ref.ID, &ref.DisplayName, &ref.Kind, &ref.Generation)
+		AND `+fadaProviderMember, tenant, user).Scan(&ref.ID, &ref.DisplayName, &ref.Kind, &ref.Generation, &ref.Model, &ref.AgentID)
 	if err != nil {
 		return FadaPersonalProviderRef{}, ErrFadaProviderUnavailable
 	}
@@ -155,4 +157,23 @@ func (s *PGProviderStore) LoadFadaPersonalCredential(ctx context.Context, id uui
 		return "", "", ErrFadaProviderUnavailable
 	}
 	return base, credential, nil
+}
+
+func (s *PGProviderStore) SetFadaPersonalPreference(ctx context.Context, id uuid.UUID, generation int64, model, agent string) error {
+	tenant, user, err := fadaProviderActor(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `
+        UPDATE llm_providers SET settings = settings || jsonb_strip_nulls(jsonb_build_object(
+            'fada_model', NULLIF($5::text,''), 'fada_agent_id', NULLIF($6::text,''))), updated_at=now()
+        WHERE tenant_id=$1 AND owner_user_id=$2 AND id=$3 AND fada_generation=$4 AND enabled
+        AND `+fadaProviderMember, tenant, user, id, generation, model, agent)
+	if err != nil {
+		return ErrFadaProviderUnavailable
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		return ErrFadaProviderUnavailable
+	}
+	return nil
 }
