@@ -30,3 +30,9 @@ func FadaProviderPresets() []FadaProviderPreset {
 func WithAnthropicHTTPClient(client *http.Client) AnthropicOption {
 	return func(provider *AnthropicProvider) { provider.client = client }
 }
+
+// Cloud connections use the public Bearer-authenticated Chat Completions API.
+// The native Ollama SDK signs requests with a host-local identity instead.
+func (p *OpenAIProvider) WithFadaCloudCompatibility() {
+	p.fadaCloudCompatibility = true
+}

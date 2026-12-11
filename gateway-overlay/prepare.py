@@ -80,6 +80,17 @@ def prepare(archive, destination):
     subprocess.run(['git','apply',str(patch)],cwd=gateway,check=True)
     isolate_work_tasks(gateway)
     wire_fada_work(gateway)
+    for name, original, replacement in (
+        ("openai_config.go", "type OpenAIProvider struct {",
+         "type OpenAIProvider struct {\n\tfadaCloudCompatibility bool"),
+        ("openai_endpoints.go", "func (p *OpenAIProvider) isOllamaEndpoint() bool {",
+         "func (p *OpenAIProvider) isOllamaEndpoint() bool {\n\tif p.fadaCloudCompatibility {\n\t\treturn false\n\t}"),
+    ):
+        target = gateway / "internal/providers" / name
+        code = target.read_text(encoding="utf8")
+        if code.count(original) != 1:
+            raise SystemExit(f"Unexpected GoClaw source in {name}")
+        target.write_text(code.replace(original, replacement), encoding="utf8")
     for path in FILES:
         target=gateway/path
         with target.open('xb') as out:
