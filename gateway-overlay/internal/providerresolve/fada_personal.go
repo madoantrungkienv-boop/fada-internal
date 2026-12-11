@@ -19,9 +19,10 @@ type FadaCredentialStore interface {
 }
 
 type fadaRunTransport struct {
-	recheck func(context.Context) error
-	next    http.RoundTripper
-	sent    *atomic.Bool
+	recheck   func(context.Context) error
+	next      http.RoundTripper
+	sent      *atomic.Bool
+	ollamaKey string
 }
 
 func (t fadaRunTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -31,6 +32,13 @@ func (t fadaRunTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.sent != nil && !t.sent.CompareAndSwap(false, true) {
 		// A new Portal request is needed to recheck the task and authorize a retry.
 		return nil, ErrFadaPersonalUnavailable
+	}
+	if t.ollamaKey != "" {
+		if req.URL.Scheme != "https" || req.URL.Host != "ollama.com" {
+			return nil, ErrFadaPersonalUnavailable
+		}
+		req = req.Clone(req.Context())
+		req.Header.Set("Authorization", "Bearer "+t.ollamaKey)
 	}
 	return t.next.RoundTrip(req)
 }
@@ -92,8 +100,15 @@ func NewFadaPersonalProvider(ctx context.Context, credentials FadaCredentialStor
 	if singleRequest {
 		guarded.sent = &atomic.Bool{}
 	}
+	if kind == "ollama_cloud" {
+		guarded.ollamaKey = key
+	}
 	client.Transport = guarded
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if kind == "ollama_cloud" {
+		numCtx := providers.OllamaDefaultNumCtx
+		return providers.NewOllamaProvider(kind, base, model, &numCtx, client), recheck, nil
+	}
 	if kind == "anthropic_native" {
 		provider := providers.NewAnthropicProvider(key, providers.WithAnthropicBaseURL(base),
 			providers.WithAnthropicModel(model), providers.WithAnthropicHTTPClient(client))
