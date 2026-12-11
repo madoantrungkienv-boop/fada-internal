@@ -51,8 +51,13 @@ func (h fadaWorkHandler) personalModelCatalog(w http.ResponseWriter, r *http.Req
 	}
 	catalogURL := base + "/models"
 	anthropic := ref.Kind == "anthropic_native"
-	if anthropic {
+	switch ref.Kind {
+	case "anthropic_native":
 		catalogURL += "?limit=100"
+	case "cohere":
+		catalogURL = "https://api.cohere.ai/v1/models?endpoint=chat&page_size=1000"
+	case "ollama_cloud":
+		catalogURL = "https://ollama.com/api/tags"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogURL, nil)
 	if err != nil {
@@ -75,6 +80,10 @@ func (h fadaWorkHandler) personalModelCatalog(w http.ResponseWriter, r *http.Req
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
+		Models []struct {
+			Name       string `json:"name"`
+			Deprecated bool   `json:"is_deprecated"`
+		} `json:"models"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&catalog) != nil {
 		fadaWorkError(w, http.StatusBadGateway, "model_catalog_unavailable")
@@ -93,6 +102,11 @@ func (h fadaWorkHandler) personalModelCatalog(w http.ResponseWriter, r *http.Req
 	for _, model := range catalog.Data {
 		if len(model.ID) <= 128 && fadaCatalogModel.MatchString(model.ID) {
 			ids = append(ids, model.ID)
+		}
+	}
+	for _, model := range catalog.Models {
+		if !model.Deprecated && len(model.Name) <= 128 && fadaCatalogModel.MatchString(model.Name) {
+			ids = append(ids, model.Name)
 		}
 	}
 	slices.Sort(ids)
