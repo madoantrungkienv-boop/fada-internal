@@ -141,15 +141,19 @@ async function stagingPairing(owner, tenant, account, other, lead) {
             modelFixtures.push(['moonshot', 'kimi-stage'], ['cohere', 'command-stage'], ['ollama_cloud', 'gemma-stage']);
           }
           for (const [kind, model] of modelFixtures) {
-            if (kind !== 'openrouter') {
-              await pairedRequest(root + '/model', 200, 'PUT', { kind, credential: 'fixture-' + kind });
+            try {
+              if (kind !== 'openrouter') {
+                await pairedRequest(root + '/model', 200, 'PUT', { kind, credential: 'fixture-' + kind });
+              }
+              assert.deepEqual(await pairedRequest(root + '/model/catalog', 200), [model]);
+              await pairedRequest(root + '/model', 200, 'PATCH', { model });
+              const status = await pairedRequest(root + '/model', 200);
+              assert.equal(status.model, model);
+              draft = await pairedRequest(path + '/run', 200, 'POST', input);
+              assert.equal(draft.content, 'FADA_STAGE_DRAFT');
+            } catch (error) {
+              throw new Error(kind + ': ' + error.message);
             }
-            assert.deepEqual(await pairedRequest(root + '/model/catalog', 200), [model]);
-            await pairedRequest(root + '/model', 200, 'PATCH', { model });
-            const status = await pairedRequest(root + '/model', 200);
-            assert.equal(status.model, model);
-            draft = await pairedRequest(path + '/run', 200, 'POST', input);
-            assert.equal(draft.content, 'FADA_STAGE_DRAFT');
           }
           console.log('PASS OpenRouter account linking, Gemini and Anthropic adapters, per-provider catalog and Agent + Skill task');
         }
